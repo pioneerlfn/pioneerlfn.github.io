@@ -1,4 +1,550 @@
-<!DOCTYPE html><html lang="en"><head><meta http-equiv="content-type" content="text/html; charset=utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" name="viewport"><meta content="yes" name="apple-mobile-web-app-capable"><meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"><meta content="telephone=no" name="format-detection"><meta name="description"><title>LFN</title><link rel="stylesheet" type="text/css" href="/css/style.css?v=0.0.0"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/normalize/8.0.1/normalize.min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/pure-min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/grids-responsive-min.css"><link rel="stylesheet" href="//lib.baomitu.com/font-awesome/4.7.0/css/font-awesome.min.css"><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">LFN</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div><div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container"><div class="post"><h1 class="post-title"><a href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></h1><div class="post-meta">2019-12-12</div><div class="post-content"><h2 id="0x00"><a href="#0x00" class="headerlink" title="0x00"></a>0x00</h2><p>今天看了这篇<a href="https://mp.weixin.qq.com/s/Lsm-BMdKCKNQjRndNCLwLw" target="_blank" rel="noopener">Go 标准库源码学习（一）详解短小精悍的 Once</a> 之后，感觉对Go语言中的<code>atomic</code>理解又进一步，记录一下。</p></div><p class="readmore"><a href="/2019/12/12/go-sync-Once/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></h1><div class="post-meta">2019-12-02</div><div class="post-content"><figure class="highlight plain"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">环境:</span><br><span class="line">OS: Linux</span><br><span class="line">release: Ubuntu 18.04.1</span><br><span class="line">version: generic 5.0.0-36</span><br></pre></td></tr></table></figure></div><p class="readmore"><a href="/2019/12/02/shadowsocks/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><blockquote>
+<!DOCTYPE html><html lang="en"><head><meta http-equiv="content-type" content="text/html; charset=utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" name="viewport"><meta content="yes" name="apple-mobile-web-app-capable"><meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"><meta content="telephone=no" name="format-detection"><meta name="description"><title>LFN</title><link rel="stylesheet" type="text/css" href="/css/style.css?v=0.0.0"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/normalize/8.0.1/normalize.min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/pure-min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/grids-responsive-min.css"><link rel="stylesheet" href="//lib.baomitu.com/font-awesome/4.7.0/css/font-awesome.min.css"><style>
+  #header {
+    padding-top: 20px;
+  }
+  #header .site-name {
+    display: none;
+  }
+  .yun-player {
+    margin: 0 0 46px;
+    padding: 11px 16px;
+    border: 1px solid #dbe4ee;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #ffffff 0%, #f4f9fa 100%);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .yun-disc-btn {
+    position: relative;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+    background: transparent;
+    outline: none;
+  }
+  .yun-disc-svg {
+    width: 52px;
+    height: 52px;
+    display: block;
+    border-radius: 50%;
+    box-shadow: 0 3px 10px rgba(13, 148, 136, 0.22);
+    animation: yun-spin 14s linear infinite;
+    animation-play-state: paused;
+  }
+  .yun-player.playing .yun-disc-svg {
+    animation-play-state: running;
+  }
+  @keyframes yun-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .yun-play-badge {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.28);
+    border-radius: 50%;
+    color: #fff;
+    font-size: 15px;
+    transition: background 0.15s ease;
+  }
+  .yun-disc-btn:hover .yun-play-badge {
+    background: rgba(13, 148, 136, 0.55);
+  }
+  .yun-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .yun-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+  .yun-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #1e293b;
+    flex-shrink: 0;
+  }
+  .yun-lyric {
+    font-size: 12.5px;
+    color: #0f766e;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: right;
+    min-width: 0;
+    flex: 1;
+  }
+  .yun-eq-wrap {
+    width: 100%;
+    height: 26px;
+    border-radius: 5px;
+    background: #f1f5f9;
+    border: 1px solid #dbe4ee;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+  }
+  .yun-eq-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .yun-bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .yun-progress {
+    flex: 1;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+    touch-action: none;
+  }
+  .yun-progress-track {
+    width: 100%;
+    height: 5px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    position: relative;
+  }
+  .yun-progress:hover .yun-progress-track {
+    height: 6px;
+  }
+  .yun-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #0d9488 0%, #38bdf8 100%);
+    border-radius: 999px;
+    position: relative;
+  }
+  .yun-progress-thumb {
+    position: absolute;
+    right: -6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 2px solid #0d9488;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+    transition: transform 0.12s ease;
+  }
+  .yun-progress:hover .yun-progress-thumb {
+    transform: translateY(-50%) scale(1.18);
+  }
+  .yun-time {
+    font-family: Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  .yun-mute-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    padding: 0 3px;
+    font-size: 13px;
+  }
+  .yun-mute-btn:hover { color: #0f766e; }
+  @media print, screen and (max-width: 48em) {
+    #header { padding-top: 14px; }
+    .yun-player { margin: 0 0 12px; padding: 10px 12px; gap: 10px; }
+  }
+</style><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">LFN</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div>
+<div class="yun-player" id="yunPlayer">
+  <button type="button" class="yun-disc-btn" id="yunPlayBtn" aria-label="播放或暂停《从别后》" title="播放 / 暂停">
+    <svg class="yun-disc-svg" viewBox="0 0 64 64" aria-hidden="true">
+      <defs>
+        <radialGradient id="yunDiscBg" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#134e4a"/>
+          <stop offset="65%" stop-color="#0f766e"/>
+          <stop offset="100%" stop-color="#115e59"/>
+        </radialGradient>
+      </defs>
+      <circle cx="32" cy="32" r="31" fill="url(#yunDiscBg)" stroke="#99f6e4" stroke-width="1.2"/>
+      <circle cx="32" cy="32" r="24" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+      <circle cx="32" cy="32" r="18" fill="none" stroke="rgba(255,255,255,0.22)" stroke-dasharray="6,4" stroke-width="0.9"/>
+      <path d="M18 35c3.5-4 8-4.5 11.5-1.5 3-3.5 8.5-4 12.5-.5 2.5 2.2 2 5.5-1.5 6.5H19.5c-3-.5-3.5-2.8-1.5-4.5Z" fill="rgba(240,253,250,0.28)"/>
+      <circle cx="32" cy="32" r="7.5" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+      <circle cx="32" cy="32" r="2.4" fill="#0f766e"/>
+    </svg>
+    <span class="yun-play-badge"><i class="fa fa-play" id="yunPlayIcon"></i></span>
+  </button>
+  <div class="yun-main">
+    <div class="yun-top">
+      <span class="yun-title">从别后</span>
+      <span class="yun-lyric" id="yunLyric">一片云落入掌心，渺渺万里何处去</span>
+    </div>
+    <div class="yun-eq-wrap" aria-hidden="true">
+      <canvas class="yun-eq-canvas" id="yunEqCanvas"></canvas>
+    </div>
+    <div class="yun-bar-row">
+      <div class="yun-progress" id="yunProg" title="点击或拖动跳转进度">
+        <div class="yun-progress-track">
+          <div class="yun-progress-fill" id="yunProgFill"><span class="yun-progress-thumb"></span></div>
+        </div>
+      </div>
+      <span class="yun-time" id="yunTime">00:00 / 04:37</span>
+      <button type="button" class="yun-mute-btn" id="yunMuteBtn" title="静音 / 取消静音" aria-label="静音切换">
+        <i class="fa fa-volume-up" id="yunVolIcon"></i>
+      </button>
+    </div>
+  </div>
+  <audio id="yunAudio" preload="metadata" loop src="/music/cong-bie-hou-pure.m4a"></audio>
+</div>
+<div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container">
+<div class="post"><h1 class="post-title"><a href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></h1><div class="post-meta">2019-12-12</div><div class="post-content"><h2 id="0x00"><a href="#0x00" class="headerlink" title="0x00"></a>0x00</h2><p>今天看了这篇<a href="https://mp.weixin.qq.com/s/Lsm-BMdKCKNQjRndNCLwLw" target="_blank" rel="noopener">Go 标准库源码学习（一）详解短小精悍的 Once</a> 之后，感觉对Go语言中的<code>atomic</code>理解又进一步，记录一下。</p></div><p class="readmore"><a href="/2019/12/12/go-sync-Once/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></h1><div class="post-meta">2019-12-02</div><div class="post-content"><figure class="highlight plain"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">环境:</span><br><span class="line">OS: Linux</span><br><span class="line">release: Ubuntu 18.04.1</span><br><span class="line">version: generic 5.0.0-36</span><br></pre></td></tr></table></figure></div><p class="readmore"><a href="/2019/12/02/shadowsocks/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><blockquote>
 <p>之前那个博客的md文件在重装系统的时候没有及时备份丢掉了。刚换了个主题，打算重新开始。</p>
 </blockquote>
-<h2 id="0x00-先给结论"><a href="#0x00-先给结论" class="headerlink" title="0x00 先给结论"></a>0x00 先给结论</h2><p>两个进程同时操作同一个本地普通文件，到底会发生什么，完全取决于<strong>怎么打开</strong>和<strong>怎么操作</strong>：各自 <code>open</code> 不带 <code>O_APPEND</code> 会互相覆盖；带 <code>O_APPEND</code> 或 <code>fork</code> 共享句柄则顺序追加；需要“先读后改再写”必须上文件锁（整文件用 <code>flock</code>，字节区间优先用 <code>F_OFD_SETLK</code>）；改配置文件防脏读则直接用 <code>写临时文件 + fsync + rename</code> 原子替换……</p></div><p class="readmore"><a href="/2019/10/22/two-process-one-file/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/hello-world/">Hello World</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><p>Welcome to <a href="https://hexo.io/" target="_blank" rel="noopener">Hexo</a>! This is your very first post. Check <a href="https://hexo.io/docs/" target="_blank" rel="noopener">documentation</a> for more info. If you get any problems when using Hexo, you can find the answer in <a href="https://hexo.io/docs/troubleshooting.html" target="_blank" rel="noopener">troubleshooting</a> or you can ask me on <a href="https://github.com/hexojs/hexo/issues" target="_blank" rel="noopener">GitHub</a>.</p></div><p class="readmore"><a href="/2019/10/22/hello-world/">Read More</a></p></div></div></div><div class="pure-u-1-4 hidden_mid_and_down"><div id="sidebar"><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script></div></body></html>
+<h2 id="0x00-先给结论"><a href="#0x00-先给结论" class="headerlink" title="0x00 先给结论"></a>0x00 先给结论</h2><p>两个进程同时操作同一个本地普通文件，到底会发生什么，完全取决于<strong>怎么打开</strong>和<strong>怎么操作</strong>：各自 <code>open</code> 不带 <code>O_APPEND</code> 会互相覆盖；带 <code>O_APPEND</code> 或 <code>fork</code> 共享句柄则顺序追加；需要“先读后改再写”必须上文件锁（整文件用 <code>flock</code>，字节区间优先用 <code>F_OFD_SETLK</code>）；改配置文件防脏读则直接用 <code>写临时文件 + fsync + rename</code> 原子替换……</p></div><p class="readmore"><a href="/2019/10/22/two-process-one-file/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/hello-world/">Hello World</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><p>Welcome to <a href="https://hexo.io/" target="_blank" rel="noopener">Hexo</a>! This is your very first post. Check <a href="https://hexo.io/docs/" target="_blank" rel="noopener">documentation</a> for more info. If you get any problems when using Hexo, you can find the answer in <a href="https://hexo.io/docs/troubleshooting.html" target="_blank" rel="noopener">troubleshooting</a> or you can ask me on <a href="https://github.com/hexojs/hexo/issues" target="_blank" rel="noopener">GitHub</a>.</p></div><p class="readmore"><a href="/2019/10/22/hello-world/">Read More</a></p></div></div></div><div class="pure-u-1-4 hidden_mid_and_down"><div id="sidebar"><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script><script>
+(function() {
+  var LRC = [
+    [0, "一片云落入掌心，渺渺万里何处去"],
+    [21.0, "一片云落入掌心，渺渺万里何处去"],
+    [29.2, "只记取离别时的你，趁月朗风清"],
+    [37.8, "转身过不知归期，愿我如那时的风"],
+    [46.5, "拂过你的发鬓，轻拥着你"],
+    [53.5, "枉将箫声吹尽，沧海一遇却难找寻"],
+    [62.2, "前路崇山峻岭不再有你同行"],
+    [70.8, "纵使微茫如烟，纵有万般思念"],
+    [79.2, "流光总将故人搁浅在断简残篇，不成眠"],
+    [87.8, "不等谁来证明，不必狂歌痛饮"],
+    [96.2, "唯盼重相见，归来时一醉明月"],
+    [125.2, "这片云不知归期，渺渺万里何处去"],
+    [133.5, "只记取离别时的你，仍年少意气"],
+    [142.0, "经年过却难忘记，愿我如那时的风"],
+    [151.0, "拂去尘世俗名，轻拥着你"],
+    [158.0, "苍穹箫声吹尽，此生魂梦已逐君去"],
+    [166.5, "前路崇山峻岭不再有你同行"],
+    [175.0, "纵使微茫如烟，纵有万般思念"],
+    [183.5, "流光总将故人搁浅在断简残篇，不成眠"],
+    [192.0, "不等谁来证明，不必狂歌痛饮"],
+    [200.5, "唯盼重相见，我如倦鸟归林"],
+    [209.2, "纵使微茫如烟，纵有万般思念"],
+    [217.5, "流光总将故人搁浅在断简残篇，不成眠"],
+    [226.0, "不理白驹过隙，不信生死有命"],
+    [234.5, "唯盼重相见，归来时一醉明月"],
+    [247.0, "余音渐远 · 唯盼重相见，归来时一醉明月"]
+  ];
+
+  var audio = document.getElementById("yunAudio");
+  var player = document.getElementById("yunPlayer");
+  var playBtn = document.getElementById("yunPlayBtn");
+  var playIcon = document.getElementById("yunPlayIcon");
+  var lyricEl = document.getElementById("yunLyric");
+  var prog = document.getElementById("yunProg");
+  var progFill = document.getElementById("yunProgFill");
+  var timeEl = document.getElementById("yunTime");
+  var muteBtn = document.getElementById("yunMuteBtn");
+  var volIcon = document.getElementById("yunVolIcon");
+
+  function fmt(sec) {
+    if (!isFinite(sec) || sec < 0) return "00:00";
+    var m = Math.floor(sec / 60);
+    var s = Math.floor(sec % 60);
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function syncPlayState() {
+    var playing = !audio.paused;
+    player.classList.toggle("playing", playing);
+    playIcon.className = playing ? "fa fa-pause" : "fa fa-play";
+  }
+
+  playBtn.addEventListener("click", function() {
+    if (audio.paused) {
+      audio.play().catch(function(){});
+    } else {
+      audio.pause();
+    }
+  });
+
+  audio.addEventListener("play", syncPlayState);
+  audio.addEventListener("pause", syncPlayState);
+
+  audio.addEventListener("loadedmetadata", function() {
+    timeEl.textContent = fmt(audio.currentTime) + " / " + fmt(audio.duration);
+  });
+
+  var isDragging = false;
+  var FALLBACK_DUR = 277.1;
+
+  function updateLyricForTime(ct) {
+    var line = LRC[0][1];
+    for (var i = 0; i < LRC.length; i++) {
+      if (ct >= LRC[i][0]) line = LRC[i][1];
+      else break;
+    }
+    if (lyricEl.textContent !== line) {
+      lyricEl.textContent = line;
+    }
+  }
+
+  function renderProgress() {
+    if (isDragging || audio.seeking) return;
+    var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : FALLBACK_DUR;
+    var ct = audio.currentTime || 0;
+    progFill.style.width = Math.min(100, (ct / dur) * 100).toFixed(2) + "%";
+    timeEl.textContent = fmt(ct) + " / " + fmt(dur);
+    updateLyricForTime(ct);
+  }
+
+  audio.addEventListener("timeupdate", renderProgress);
+  audio.addEventListener("seeked", renderProgress);
+
+  function seekFromClientX(clientX, commit) {
+    var rect = prog.getBoundingClientRect();
+    var ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : FALLBACK_DUR;
+    var targetSec = ratio * dur;
+    progFill.style.width = (ratio * 100).toFixed(2) + "%";
+    timeEl.textContent = fmt(targetSec) + " / " + fmt(dur);
+    updateLyricForTime(targetSec);
+    if (commit) {
+      if (audio.readyState >= 1) {
+        audio.currentTime = targetSec;
+      } else {
+        audio.addEventListener("loadedmetadata", function once() {
+          audio.removeEventListener("loadedmetadata", once);
+          audio.currentTime = ratio * audio.duration;
+        });
+        audio.load();
+      }
+    }
+  }
+
+  prog.addEventListener("mousedown", function(e) {
+    e.preventDefault();
+    isDragging = true;
+    seekFromClientX(e.clientX, false);
+  });
+  window.addEventListener("mousemove", function(e) {
+    if (!isDragging) return;
+    seekFromClientX(e.clientX, false);
+  });
+  window.addEventListener("mouseup", function(e) {
+    if (!isDragging) return;
+    isDragging = false;
+    seekFromClientX(e.clientX, true);
+  });
+  prog.addEventListener("touchstart", function(e) {
+    if (!e.touches.length) return;
+    isDragging = true;
+    seekFromClientX(e.touches[0].clientX, false);
+  }, { passive: true });
+  window.addEventListener("touchmove", function(e) {
+    if (!isDragging || !e.touches.length) return;
+    seekFromClientX(e.touches[0].clientX, false);
+  }, { passive: true });
+  window.addEventListener("touchend", function(e) {
+    if (!isDragging) return;
+    isDragging = false;
+    var cx = (e.changedTouches && e.changedTouches.length) ? e.changedTouches[0].clientX : 0;
+    seekFromClientX(cx, true);
+  });
+
+  muteBtn.addEventListener("click", function() {
+    audio.muted = !audio.muted;
+    volIcon.className = audio.muted ? "fa fa-volume-off" : "fa fa-volume-up";
+  });
+
+  // Retro Cassette-Deck Segmented LED Spectrum Visualizer (Web Audio API)
+  var eqCanvas = document.getElementById("yunEqCanvas");
+  var eqCtx = eqCanvas.getContext("2d");
+  var audioCtx = null;
+  var analyser = null;
+  var freqData = null;
+  var rafId = 0;
+  var peaks = [];
+  var peakHolds = [];
+  var SEGMENTS = 7;
+  var SEG_COLORS = ["#0d9488", "#0d9488", "#14b8a6", "#10b981", "#22c55e", "#f59e0b", "#ef4444"];
+  var PEAK_COLORS = ["#0f766e", "#0f766e", "#0d9488", "#059669", "#16a34a", "#d97706", "#dc2626"];
+
+  function ensureAudioAnalyser() {
+    if (audioCtx) {
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(function(){});
+      return;
+    }
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.minDecibels = -82;
+      analyser.maxDecibels = -10;
+      analyser.smoothingTimeConstant = 0.56;
+      var source = audioCtx.createMediaElementSource(audio);
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(function(){});
+    } catch (err) {
+      analyser = null;
+    }
+  }
+
+  function sampleBandEnergy(colIdx, numCols) {
+    if (!analyser || !freqData) return 0;
+    var sr = (audioCtx && audioCtx.sampleRate) ? audioCtx.sampleRate : 48000;
+    var nBins = freqData.length;
+    var nyquist = sr * 0.5;
+    var ratio = colIdx / Math.max(1, numCols);
+    var nextRatio = (colIdx + 1) / Math.max(1, numCols);
+    var f0 = 45 * Math.pow(360, ratio);
+    var f1 = 45 * Math.pow(360, nextRatio);
+    var b0 = (f0 / nyquist) * nBins;
+    var b1 = (f1 / nyquist) * nBins;
+    var val = 0;
+    if (b1 - b0 < 1.0) {
+      var idx = Math.min(nBins - 2, Math.max(0, Math.floor(b0)));
+      var frac = b0 - idx;
+      val = freqData[idx] * (1 - frac) + freqData[idx + 1] * frac;
+    } else {
+      var start = Math.max(0, Math.floor(b0));
+      var end = Math.min(nBins - 1, Math.ceil(b1));
+      var peakBin = 0;
+      for (var k = start; k <= end; k++) {
+        if (freqData[k] > peakBin) peakBin = freqData[k];
+      }
+      val = peakBin;
+    }
+    var tilt = 0.88 + 0.52 * ratio;
+    var norm = Math.max(0, Math.min(1, (val * tilt - 52) / 188));
+    return Math.pow(norm, 1.65);
+  }
+
+  function drawEqualizer(active) {
+    var dpr = window.devicePixelRatio || 1;
+    var cssW = eqCanvas.clientWidth || 300;
+    var cssH = eqCanvas.clientHeight || 24;
+    var targetW = Math.round(cssW * dpr);
+    var targetH = Math.round(cssH * dpr);
+    if (eqCanvas.width !== targetW || eqCanvas.height !== targetH) {
+      eqCanvas.width = targetW;
+      eqCanvas.height = targetH;
+    }
+    eqCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    eqCtx.clearRect(0, 0, cssW, cssH);
+
+    var padX = 6;
+    var colW = 8;
+    var colGap = 3;
+    var pitch = colW + colGap;
+    var numCols = Math.max(8, Math.floor((cssW - padX * 2 + colGap) / pitch));
+    var usedW = numCols * pitch - colGap;
+    var startX = Math.floor((cssW - usedW) * 0.5);
+
+    var segH = 2;
+    var segGap = 1;
+    var totalSegH = SEGMENTS * segH + (SEGMENTS - 1) * segGap;
+    var baseY = Math.floor((cssH + totalSegH) * 0.5) - segH;
+
+    while (peaks.length < numCols) {
+      peaks.push(0);
+      peakHolds.push(0);
+    }
+
+    if (active && analyser && freqData && !audio.muted) {
+      analyser.getByteFrequencyData(freqData);
+    }
+
+    var anyFalling = false;
+    for (var i = 0; i < numCols; i++) {
+      var x = startX + i * pitch;
+      var lit = 0;
+      if (active && !audio.paused && !audio.muted) {
+        if (analyser && freqData) {
+          lit = Math.round(sampleBandEnergy(i, numCols) * SEGMENTS);
+        } else {
+          var t = performance.now() * 0.008;
+          lit = Math.max(1, Math.round((0.45 + 0.45 * Math.sin(t + i * 0.55) * Math.cos(t * 0.63 - i * 0.23)) * SEGMENTS));
+        }
+      }
+
+      if (lit >= peaks[i]) {
+        peaks[i] = lit;
+        peakHolds[i] = 9;
+      } else if (peakHolds[i] > 0) {
+        peakHolds[i]--;
+        anyFalling = true;
+      } else if (peaks[i] > 0) {
+        peaks[i] = Math.max(0, peaks[i] - 0.2);
+        anyFalling = true;
+      }
+
+      // 1. Unlit ghost VFD/LED matrix segments
+      eqCtx.fillStyle = "rgba(15, 23, 42, 0.065)";
+      for (var s = 0; s < SEGMENTS; s++) {
+        var sy = baseY - s * (segH + segGap);
+        eqCtx.fillRect(x, sy, colW, segH);
+      }
+
+      // 2. Lit active frequency segments
+      for (var s2 = 0; s2 < lit; s2++) {
+        var sy2 = baseY - s2 * (segH + segGap);
+        eqCtx.fillStyle = SEG_COLORS[s2];
+        eqCtx.fillRect(x, sy2, colW, segH);
+      }
+
+      // 3. Classic gravity peak-hold cap
+      var pkIdx = Math.min(SEGMENTS - 1, Math.ceil(peaks[i]) - 1);
+      if (pkIdx >= 0 && pkIdx >= lit) {
+        var py = baseY - pkIdx * (segH + segGap);
+        eqCtx.fillStyle = PEAK_COLORS[pkIdx];
+        eqCtx.fillRect(x, py, colW, segH);
+      }
+    }
+    return anyFalling;
+  }
+
+  function tickEq() {
+    var playing = !audio.paused;
+    var anyFalling = drawEqualizer(playing);
+    if (playing || anyFalling) {
+      rafId = requestAnimationFrame(tickEq);
+    } else {
+      rafId = 0;
+    }
+  }
+
+  function startEqLoop() {
+    if (!rafId) rafId = requestAnimationFrame(tickEq);
+  }
+
+  audio.addEventListener("play", function() {
+    ensureAudioAnalyser();
+    startEqLoop();
+  });
+  audio.addEventListener("pause", function() {
+    startEqLoop();
+  });
+  window.addEventListener("resize", function() {
+    drawEqualizer(!audio.paused);
+  });
+  drawEqualizer(false);
+})();
+</script></div></body></html>
