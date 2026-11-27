@@ -18,27 +18,53 @@
   }
   .yun-disc-btn {
     position: relative;
-    width: 52px;
-    height: 52px;
-    border-radius: 50%;
+    width: 80px;
+    height: 80px;
     border: none;
     padding: 0;
     cursor: pointer;
     flex-shrink: 0;
     background: transparent;
     outline: none;
+    overflow: visible;
   }
   .yun-disc-svg {
-    width: 52px;
-    height: 52px;
+    width: 80px;
+    height: 80px;
     display: block;
     border-radius: 50%;
-    box-shadow: 0 3px 10px rgba(13, 148, 136, 0.22);
-    animation: yun-spin 14s linear infinite;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+    animation: yun-spin 8.5s linear infinite;
     animation-play-state: paused;
   }
   .yun-player.playing .yun-disc-svg {
     animation-play-state: running;
+  }
+  .yun-vinyl-sheen {
+    position: absolute;
+    inset: 7px;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 50% 50%, transparent 0 33%, rgba(255,255,255,0.16) 34%, transparent 48%),
+      linear-gradient(118deg, rgba(255,255,255,0.22), transparent 42%, transparent 64%, rgba(255,255,255,0.06));
+    pointer-events: none;
+    z-index: 1;
+  }
+  .yun-tonearm {
+    position: absolute;
+    width: 44px;
+    height: 56px;
+    right: -2px;
+    top: -16px;
+    z-index: 2;
+    pointer-events: none;
+    transform-origin: 78% 12%;
+    transform: rotate(-18deg);
+    transition: transform 0.45s ease;
+    filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.35));
+  }
+  .yun-player.playing .yun-tonearm {
+    transform: rotate(0deg);
   }
   @keyframes yun-spin {
     from { transform: rotate(0deg); }
@@ -46,18 +72,28 @@
   }
   .yun-play-badge {
     position: absolute;
-    inset: 0;
+    left: 50%;
+    top: 50%;
+    width: 16px;
+    height: 16px;
+    margin: -8px 0 0 -8px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(15, 23, 42, 0.28);
+    background: rgba(15, 23, 42, 0.38);
     border-radius: 50%;
     color: #fff;
-    font-size: 15px;
+    font-size: 8px;
+    z-index: 3;
     transition: background 0.15s ease;
   }
+  .yun-play-badge .fa-play { margin-left: 2px; }
   .yun-disc-btn:hover .yun-play-badge {
-    background: rgba(13, 148, 136, 0.55);
+    background: rgba(15, 118, 110, 0.82);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .yun-disc-svg { animation: none; }
+    .yun-tonearm { transition: none; }
   }
   .yun-main {
     flex: 1;
@@ -106,7 +142,7 @@
   }
   .yun-eq-wrap {
     width: 100%;
-    height: 26px;
+    height: 84px;
     border-radius: 5px;
     background: #f1f5f9;
     border: 1px solid #dbe4ee;
@@ -230,20 +266,55 @@
 </style><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">LFN</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div>
 <div class="yun-player" id="yunPlayer">
   <button type="button" class="yun-disc-btn" id="yunPlayBtn" aria-label="播放或暂停《C'est La Vie》" title="播放 / 暂停">
-    <svg class="yun-disc-svg" viewBox="0 0 64 64" aria-hidden="true">
+    <svg class="yun-disc-svg" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true">
       <defs>
-        <radialGradient id="yunDiscBg" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#134e4a"/>
-          <stop offset="65%" stop-color="#0f766e"/>
-          <stop offset="100%" stop-color="#115e59"/>
+        <radialGradient id="yunVinyl" cx="50%" cy="48%" r="50%">
+          <stop offset="0%" stop-color="#242424"/>
+          <stop offset="15%" stop-color="#111"/>
+          <stop offset="16%" stop-color="#3a3a3a"/>
+          <stop offset="18%" stop-color="#0e0e0e"/>
+          <stop offset="27%" stop-color="#161616"/>
+          <stop offset="27.7%" stop-color="#343434"/>
+          <stop offset="29.5%" stop-color="#0d0d0d"/>
+          <stop offset="39%" stop-color="#181818"/>
+          <stop offset="39.6%" stop-color="#303030"/>
+          <stop offset="41.5%" stop-color="#0c0c0c"/>
+          <stop offset="51%" stop-color="#151515"/>
+          <stop offset="51.5%" stop-color="#2c2c2c"/>
+          <stop offset="53.5%" stop-color="#0c0c0c"/>
+          <stop offset="63%" stop-color="#171717"/>
+          <stop offset="63.4%" stop-color="#2a2a2a"/>
+          <stop offset="65.5%" stop-color="#0b0b0b"/>
+          <stop offset="75%" stop-color="#141414"/>
+          <stop offset="75.4%" stop-color="#262626"/>
+          <stop offset="77.5%" stop-color="#0a0a0a"/>
+          <stop offset="88%" stop-color="#121212"/>
+          <stop offset="94%" stop-color="#1c1c1c"/>
+          <stop offset="100%" stop-color="#050505"/>
         </radialGradient>
+        <radialGradient id="yunLabel" cx="40%" cy="36%" r="62%">
+          <stop offset="0%" stop-color="#f7f1e7"/>
+          <stop offset="72%" stop-color="#e6dccb"/>
+          <stop offset="100%" stop-color="#cbbfa8"/>
+        </radialGradient>
+        <clipPath id="yunCoverClip">
+          <circle cx="50" cy="50" r="30"/>
+        </clipPath>
       </defs>
-      <circle cx="32" cy="32" r="31" fill="url(#yunDiscBg)" stroke="#99f6e4" stroke-width="1.2"/>
-      <circle cx="32" cy="32" r="24" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
-      <circle cx="32" cy="32" r="18" fill="none" stroke="rgba(255,255,255,0.22)" stroke-dasharray="6,4" stroke-width="0.9"/>
-      <path d="M18 35c3.5-4 8-4.5 11.5-1.5 3-3.5 8.5-4 12.5-.5 2.5 2.2 2 5.5-1.5 6.5H19.5c-3-.5-3.5-2.8-1.5-4.5Z" fill="rgba(240,253,250,0.28)"/>
-      <circle cx="32" cy="32" r="7.5" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
-      <circle cx="32" cy="32" r="2.4" fill="#0f766e"/>
+      <circle cx="50" cy="50" r="49" fill="url(#yunVinyl)"/>
+      <circle cx="50" cy="50" r="48.3" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.5"/>
+      <circle cx="50" cy="50" r="30" fill="url(#yunLabel)"/>
+      <image id="yunCover" href="/music/cest-la-vie-cover.jpg" xlink:href="/music/cest-la-vie-cover.jpg" x="20" y="20" width="60" height="60" clip-path="url(#yunCoverClip)" preserveAspectRatio="xMidYMid slice"/>
+      <circle cx="50" cy="50" r="30" fill="none" stroke="rgba(0,0,0,0.45)" stroke-width="0.6"/>
+      <circle cx="50" cy="50" r="2.1" fill="#1a1a1a"/>
+    </svg>
+    <span class="yun-vinyl-sheen" aria-hidden="true"></span>
+    <svg class="yun-tonearm" viewBox="0 0 64 80" aria-hidden="true">
+      <circle cx="50" cy="10" r="5.5" fill="#f4f4f5" stroke="#d4d4d8" stroke-width="0.8"/>
+      <circle cx="50" cy="10" r="1.7" fill="#71717a"/>
+      <path d="M48 15 C46 24 40 34 33 44" fill="none" stroke="#f4f4f5" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M33 44 L28 52" fill="none" stroke="#fafafa" stroke-width="3.2" stroke-linecap="round"/>
+      <rect x="21" y="48" width="14" height="6.5" rx="1.3" fill="#fafafa" stroke="#e4e4e7" stroke-width="0.6" transform="rotate(52 28 51)"/>
     </svg>
     <span class="yun-play-badge"><i class="fa fa-play" id="yunPlayIcon"></i></span>
   </button>
@@ -601,9 +672,26 @@
     markActive();
   }
 
+  var coverEl = document.getElementById("yunCover");
+
+  function applyCover(src) {
+    if (!coverEl) return;
+    if (!src) {
+      coverEl.style.display = "none";
+      return;
+    }
+    coverEl.style.display = "";
+    coverEl.setAttribute("href", src);
+    coverEl.setAttributeNS("http://www.w3.org/1999/xlink", "href", src);
+  }
+
   function setMediaSession(track) {
     if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
-    navigator.mediaSession.metadata = new MediaMetadata({ title: track.title });
+    var meta = { title: track.title };
+    if (track.cover) {
+      meta.artwork = [{ src: new URL(track.cover, location.origin).href, sizes: "600x600", type: "image/jpeg" }];
+    }
+    navigator.mediaSession.metadata = new MediaMetadata(meta);
   }
 
   function loadTrack(index, autoplay) {
@@ -614,6 +702,7 @@
     FALLBACK_DUR = track.duration || 0;
     isDragging = false;
     titleEl.textContent = track.title;
+    applyCover(track.cover);
     playBtn.setAttribute("aria-label", "播放或暂停《" + track.title + "》");
     markActive();
     setMediaSession(track);
@@ -727,7 +816,7 @@
   function drawEqualizer(active) {
     var dpr = window.devicePixelRatio || 1;
     var cssW = eqCanvas.clientWidth || 300;
-    var cssH = eqCanvas.clientHeight || 24;
+    var cssH = eqCanvas.clientHeight || 84;
     var targetW = Math.round(cssW * dpr);
     var targetH = Math.round(cssH * dpr);
     if (eqCanvas.width !== targetW || eqCanvas.height !== targetH) {
@@ -738,15 +827,14 @@
     eqCtx.clearRect(0, 0, cssW, cssH);
 
     var padX = 6;
-    var colW = 8;
+    var segGap = 2;
+    var segH = Math.max(3, Math.floor((cssH - 8 - (SEGMENTS - 1) * segGap) / SEGMENTS));
+    var colW = segH;
     var colGap = 3;
     var pitch = colW + colGap;
     var numCols = Math.max(8, Math.floor((cssW - padX * 2 + colGap) / pitch));
     var usedW = numCols * pitch - colGap;
     var startX = Math.floor((cssW - usedW) * 0.5);
-
-    var segH = 2;
-    var segGap = 1;
     var totalSegH = SEGMENTS * segH + (SEGMENTS - 1) * segGap;
     var baseY = Math.floor((cssH + totalSegH) * 0.5) - segH;
 
