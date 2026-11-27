@@ -1,5 +1,338 @@
-<!DOCTYPE html><html lang="en"><head><meta http-equiv="content-type" content="text/html; charset=utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" name="viewport"><meta content="yes" name="apple-mobile-web-app-capable"><meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"><meta content="telephone=no" name="format-detection"><meta name="description"><title>两个进程同时访问同一个文件，会怎样呢？ | LFN</title><link rel="stylesheet" type="text/css" href="/css/style.css?v=0.0.0"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/normalize/8.0.1/normalize.min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/pure-min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/grids-responsive-min.css"><link rel="stylesheet" href="//lib.baomitu.com/font-awesome/4.7.0/css/font-awesome.min.css"><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">两个进程同时访问同一个文件，会怎样呢？</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div><div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container"><div class="post"><h1 class="post-title">两个进程同时访问同一个文件，会怎样呢？</h1><div class="post-meta">Oct 22, 2019</div><div class="post-content"><blockquote>
+<!DOCTYPE html><html lang="en"><head><meta http-equiv="content-type" content="text/html; charset=utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" name="viewport"><meta content="yes" name="apple-mobile-web-app-capable"><meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"><meta content="telephone=no" name="format-detection"><meta name="description"><title>两个进程同时访问同一个文件，会怎样呢？ | LFN</title><link rel="stylesheet" type="text/css" href="/css/style.css?v=0.0.0"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/normalize/8.0.1/normalize.min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/pure-min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/grids-responsive-min.css"><link rel="stylesheet" href="//lib.baomitu.com/font-awesome/4.7.0/css/font-awesome.min.css"><style>
+  html { scroll-behavior: smooth; }
+  .post .post-content { text-align: left; }
+  .post .post-content p code,
+  .post .post-content ul code,
+  .post .post-content ol code {
+    display: inline;
+    margin: 0 3px;
+    padding: 2px 5px;
+    border-radius: 3px;
+    background: #f3f4f6;
+    word-break: break-word;
+  }
+  #sidebar { position: sticky; top: 20px; }
+  .toc-widget-list { list-style: none; padding: 0; margin: 10px 0 0; }
+  .toc-widget-list li { margin: 0 !important; line-height: 1.45 !important; }
+  .toc-widget-list a {
+    display: block;
+    padding: 5px 8px 5px 11px;
+    font-size: 13px;
+    color: #6E7173;
+    border-left: 2px solid #eee;
+    transition: all 0.15s ease;
+    text-decoration: none;
+  }
+  .toc-widget-list a:hover {
+    color: #01579f;
+    border-left-color: #90caf9;
+    background: #f8fafc;
+  }
+  .toc-widget-list a.active {
+    color: #01579f;
+    font-weight: 600;
+    border-left-color: #01579f;
+    background: #f0f7ff;
+  }
+  .mobile-toc {
+    display: none;
+    margin: 14px 0 20px;
+    padding: 10px 14px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 7px;
+    font-size: 13.5px;
+  }
+  .mobile-toc summary {
+    font-weight: 600;
+    color: #334155;
+    cursor: pointer;
+    outline: none;
+  }
+  .mobile-toc ol {
+    list-style: none;
+    padding-left: 4px;
+    margin: 8px 0 2px;
+  }
+  .mobile-toc li { margin: 5px 0; line-height: 1.45; }
+  .mobile-toc a { color: #01579f; text-decoration: none; }
+  .mobile-toc a:hover { text-decoration: underline; }
+  @media print, screen and (max-width: 48em) {
+    .mobile-toc { display: block; }
+  }
+</style><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">两个进程同时访问同一个文件，会怎样呢？</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div><div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container"><div class="post"><h1 class="post-title">两个进程同时访问同一个文件，会怎样呢？</h1><div class="post-meta">Oct 22, 2019</div><div class="post-content"><blockquote>
 <p>之前那个博客的md文件在重装系统的时候没有及时备份丢掉了。刚换了个主题，打算重新开始。</p>
 </blockquote>
-<p>先挖个坑，有空填。</p>
-</div><div class="tags"><a href="/tags/linux-record-locking/">linux, record locking</a></div><div class="post-nav"><a class="pre" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a><a class="next" href="/2019/10/22/hello-world/">Hello World</a></div></div></div></div><div class="pure-u-1-4 hidden_mid_and_down"><div id="sidebar"><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script></div></body></html>
+<p>2019 年挖的坑，时隔七年补完。</p>
+<details class="mobile-toc" open>
+  <summary><i class="fa fa-list-ul"></i> 文章目录</summary>
+  <ol>
+    <li><a href="#0x00-先给结论">0x00 先给结论</a></li>
+    <li><a href="#0x01-为什么各自-open-会写覆盖，而-fork-和-O-APPEND-不会？">0x01 各自 open 覆盖 vs fork / O_APPEND</a></li>
+    <li><a href="#0x02-一个在写，另一个-rm-删文件：幽灵文件是怎么占满磁盘的">0x02 写时 rm：幽灵文件占满磁盘</a></li>
+    <li><a href="#0x03-文件锁：flock-与-fcntl-记录锁的致命差异">0x03 文件锁：flock 与 fcntl 致命差异</a></li>
+    <li><a href="#0x04-知名项目与标准库是怎么在底下兜底的">0x04 知名项目与标准库底层兜底</a></li>
+    <li><a href="#0x05-场景速查表">0x05 场景速查表</a></li>
+    <li><a href="#0x06-参考资料">0x06 参考资料</a></li>
+  </ol>
+</details>
+<h2 id="0x00-先给结论"><a href="#0x00-先给结论" class="headerlink" title="0x00 先给结论"></a>0x00 先给结论</h2><p>两个进程同时操作同一个本地普通文件，到底会发生什么，完全取决于<strong>怎么打开</strong>和<strong>怎么操作</strong>。先直接给结论：</p>
+<ol>
+<li><strong>一读一写</strong>：内核不会崩，单次系统调用也不会读到乱码；但读进程可能读到业务上“改了一半”的中间状态。更新配置文件想让读端永远只看到完整版本，标准做法是<strong>写同目录临时文件 + <code>fsync</code> + <code>rename</code> 原子替换</strong>，连锁都不用加。</li>
+<li><strong>同时写（各自 <code>open</code>，没加 <code>O_APPEND</code>）</strong>：<strong>会互相覆盖</strong>。两个进程各自从偏移量 <code>0</code> 开始写，后写的直接把先写的头部盖掉。</li>
+<li><strong>同时追加写（各自 <code>open</code> 带 <code>O_APPEND</code>，或父子进程 <code>fork</code> 共享句柄）</strong>：<strong>不会覆盖，顺序往后排</strong>。多进程打同一个日志文件，<code>O_APPEND</code> 加单次完整 <code>write()</code> 就够了。</li>
+<li><strong>“先读、修改、再写回”或单实例互斥</strong>：光靠 <code>O_APPEND</code> 救不了，必须上文件锁。锁整个文件（比如 PID 防多开）用 <code>flock</code>；锁字节区间优先用 Linux 3.15+ 的 <code>F_OFD_SETLK</code>，避开传统 POSIX <code>fcntl</code> 记录锁“关任意句柄导致全进程锁失效”的大坑。</li>
+<li><strong>一个在写，另一个直接 <code>rm</code> 删文件</strong>：写进程不会报错，但<strong>磁盘空间一字节都不会释放</strong>，直到写进程关闭句柄为止。</li>
+</ol>
+<p>如果只关心工程上怎么写代码不踩雷，看完上面五条就够了。下面结合内核数据结构画几张图，把背后的原因拆清楚。</p>
+<h2 id="0x01-为什么各自-open-会写覆盖，而-fork-和-O-APPEND-不会？"><a href="#0x01-为什么各自-open-会写覆盖，而-fork-和-O-APPEND-不会？" class="headerlink" title="0x01 为什么各自 open 会写覆盖，而 fork 和 O_APPEND 不会？"></a>0x01 为什么各自 open 会写覆盖，而 fork 和 O_APPEND 不会？</h2><p>根源在于内核管理打开文件的三层结构：每个进程私有的 <strong>fd 表</strong>、内核级的 <strong>打开文件表（<code>struct file</code>，保存当前偏移量 <code>f_pos</code> 和状态标志 <code>f_flags</code>）</strong>，以及磁盘文件唯一对应的 <strong><code>struct inode</code>（保存文件真实长度 <code>i_size</code> 和数据块）</strong>。</p>
+<p>把“各自 <code>open</code>”和“<code>fork</code> 共享”画出来对比，一眼就能看出区别：</p>
+<svg viewBox="0 0 680 265" style="width:100%;max-width:680px;height:auto;display:block;margin:16px auto;border:1px solid #e2e8f0;border-radius:8px;background:#fafbfc;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+  </defs>
+  <!-- Divider -->
+  <line x1="340" y1="16" x2="340" y2="248" stroke="#cbd5e1" stroke-dasharray="4,4"/>
+  <!-- Left Title -->
+  <text x="170" y="28" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">情况 1：各自独立 open（无 O_APPEND）</text>
+  <!-- Left Process A & B -->
+  <rect x="18" y="54" width="84" height="44" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="60" y="73" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0f172a">进程 A</text>
+  <text x="60" y="89" text-anchor="middle" font-size="10.5" fill="#64748b">fd[3]</text>
+
+  <rect x="18" y="138" width="84" height="44" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="60" y="157" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0f172a">进程 B</text>
+  <text x="60" y="173" text-anchor="middle" font-size="10.5" fill="#64748b">fd[3]</text>
+
+  <!-- Left struct file 1 & 2 -->
+  <rect x="124" y="50" width="106" height="52" rx="6" fill="#eff6ff" stroke="#3b82f6"/>
+  <text x="177" y="70" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">struct file #1</text>
+  <text x="177" y="88" text-anchor="middle" font-size="11" fill="#1e40af">f_pos = 100</text>
+
+  <rect x="124" y="134" width="106" height="52" rx="6" fill="#fef2f2" stroke="#ef4444"/>
+  <text x="177" y="154" text-anchor="middle" font-size="11" font-weight="600" fill="#b91c1c">struct file #2</text>
+  <text x="177" y="172" text-anchor="middle" font-size="11" font-weight="700" fill="#dc2626">f_pos = 0 (!)</text>
+
+  <!-- Left inode -->
+  <rect x="252" y="84" width="74" height="68" rx="6" fill="#f8fafc" stroke="#475569" stroke-width="1.3"/>
+  <text x="289" y="108" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">同一 inode</text>
+  <text x="289" y="125" text-anchor="middle" font-size="10.5" fill="#475569">i_size=100</text>
+  <text x="289" y="141" text-anchor="middle" font-size="10" fill="#dc2626">0..40 被覆盖</text>
+
+  <line x1="102" y1="76" x2="122" y2="76" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="102" y1="160" x2="122" y2="160" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="230" y1="76" x2="250" y2="104" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="230" y1="160" x2="250" y2="132" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arrRed)"/>
+  <text x="170" y="222" text-anchor="middle" font-size="11" fill="#b91c1c">各自持有 f_pos，B 从偏移 0 直接盖掉 A 写的数据</text>
+
+  <!-- Right Title -->
+  <text x="510" y="28" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">情况 2：fork() 继承共享（或 O_APPEND）</text>
+  <!-- Right Process Parent & Child -->
+  <rect x="358" y="54" width="84" height="44" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="400" y="73" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0f172a">父进程</text>
+  <text x="400" y="89" text-anchor="middle" font-size="10.5" fill="#64748b">fd[3]</text>
+
+  <rect x="358" y="138" width="84" height="44" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="400" y="157" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0f172a">子进程</text>
+  <text x="400" y="173" text-anchor="middle" font-size="10.5" fill="#64748b">fd[3]</text>
+
+  <!-- Right Shared struct file -->
+  <rect x="466" y="88" width="108" height="60" rx="6" fill="#ecfdf5" stroke="#10b981"/>
+  <text x="520" y="109" text-anchor="middle" font-size="11" font-weight="600" fill="#047857">共享 struct file</text>
+  <text x="520" y="126" text-anchor="middle" font-size="11" font-weight="700" fill="#059669">同一份 f_pos</text>
+  <text x="520" y="141" text-anchor="middle" font-size="10" fill="#065f46">(或每次对齐 i_size)</text>
+
+  <!-- Right inode -->
+  <rect x="594" y="84" width="70" height="68" rx="6" fill="#f8fafc" stroke="#475569" stroke-width="1.3"/>
+  <text x="629" y="108" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">同一 inode</text>
+  <text x="629" y="125" text-anchor="middle" font-size="10.5" fill="#475569">i_size 递增</text>
+  <text x="629" y="141" text-anchor="middle" font-size="10" fill="#059669">顺序追加</text>
+
+  <line x1="442" y1="76" x2="464" y2="106" stroke="#059669" stroke-width="1.4" marker-end="url(#arrGreen)"/>
+  <line x1="442" y1="160" x2="464" y2="130" stroke="#059669" stroke-width="1.4" marker-end="url(#arrGreen)"/>
+  <line x1="574" y1="118" x2="592" y2="118" stroke="#059669" stroke-width="1.4" marker-end="url(#arrGreen)"/>
+  <text x="510" y="222" text-anchor="middle" font-size="11" fill="#047857">共用游标或内核持 inode_lock 原子移到末尾</text>
+</svg>
+
+<p>对着上面这张图，三个高频细节就很好理解了：</p>
+<ul>
+<li><strong>各自 <code>open</code> 且不带 <code>O_APPEND</code></strong>：A 写完 100 字节只推进了 <code>struct file #1</code> 的 <code>f_pos</code>，B 手里的 <code>struct file #2</code> 游标还是 <code>0</code>，一写就把文件头盖了。</li>
+<li><strong><code>fork()</code> 共享 fd 的盲区</strong>：虽然父子共用一个 <code>f_pos</code>，但如果代码写成“先 <code>lseek</code> 再 <code>write</code>”两次系统调用，中间被调度器切走还是会乱套。指定偏移量做原子读写应当用单次系统调用 <code>pread(2)</code> / <code>pwrite(2)</code>，它不碰共享的 <code>f_pos</code>。</li>
+<li><strong><code>O_APPEND</code> 的边界</strong>：即使各自独立 <code>open</code>，只要带上 <code>O_APPEND</code>，每次 <code>write()</code> 进内核拿到 <code>inode_lock</code> 后，都会原子地把 <code>f_pos</code> 设成当前 <code>inode-&gt;i_size</code> 再写。但注意这只保证<strong>单次 <code>write()</code> 系统调用</strong>不断裂；如果用带用户态缓冲的 C 库 <code>fprintf</code>，缓冲区满自动刷盘时可能把半行日志先 <code>write</code> 出去，多进程照样会穿插。</li>
+</ul>
+<h2 id="0x02-一个在写，另一个-rm-删文件：幽灵文件是怎么占满磁盘的"><a href="#0x02-一个在写，另一个-rm-删文件：幽灵文件是怎么占满磁盘的" class="headerlink" title="0x02 一个在写，另一个 rm 删文件：幽灵文件是怎么占满磁盘的"></a>0x02 一个在写，另一个 rm 删文件：幽灵文件是怎么占满磁盘的</h2><p>线上清理日志最容易踩的坑：发现 <code>app.log</code> 占了 40G，运维上去直接 <code>rm app.log</code>，结果 <code>ls</code> 看文件确实没了，<code>du -sh</code> 统计目录也小了 40G，但 <code>df -h</code> 一看磁盘还是 100% 满，告警根本消不掉。</p>
+<svg viewBox="0 0 680 175" style="width:100%;max-width:680px;height:auto;display:block;margin:16px auto;border:1px solid #e2e8f0;border-radius:8px;background:#fafbfc;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;">
+  <!-- Directory entry -->
+  <rect x="28" y="26" width="168" height="48" rx="6" fill="#fef2f2" stroke="#ef4444" stroke-dasharray="4,3"/>
+  <text x="112" y="47" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b91c1c">目录项 /var/log/app.log</text>
+  <text x="112" y="64" text-anchor="middle" font-size="10.5" fill="#dc2626">rm (unlink) 已删除路径</text>
+
+  <!-- Process A still holding fd -->
+  <rect x="28" y="102" width="168" height="48" rx="6" fill="#eff6ff" stroke="#3b82f6"/>
+  <text x="112" y="123" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1d4ed8">进程 A 仍在运行</text>
+  <text x="112" y="140" text-anchor="middle" font-size="10.5" fill="#1e40af">未调用 close(fd)，持续 write</text>
+
+  <!-- Broken link X -->
+  <line x1="196" y1="50" x2="298" y2="74" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <text x="248" y="56" text-anchor="middle" font-size="13" font-weight="800" fill="#dc2626">✕ 断开</text>
+
+  <!-- Active fd link -->
+  <line x1="196" y1="126" x2="298" y2="100" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr)"/>
+  <text x="246" y="132" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1d4ed8">fd 引用仍在</text>
+
+  <!-- Inode box -->
+  <rect x="302" y="42" width="176" height="92" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+  <text x="390" y="65" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">内核 struct inode</text>
+  <text x="390" y="85" text-anchor="middle" font-size="11" fill="#dc2626">硬链接数 i_nlink = 0</text>
+  <text x="390" y="103" text-anchor="middle" font-size="11" font-weight="700" fill="#2563eb">打开引用 i_count = 1 (&gt;0)</text>
+  <text x="390" y="122" text-anchor="middle" font-size="10.5" fill="#64748b">两项全归零才回收磁盘块</text>
+
+  <!-- Disk blocks -->
+  <line x1="478" y1="88" x2="516" y2="88" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+  <rect x="520" y="52" width="132" height="72" rx="6" fill="#fffbeb" stroke="#d97706"/>
+  <text x="586" y="76" text-anchor="middle" font-size="11.5" font-weight="700" fill="#b45309">磁盘数据块 (40GB+)</text>
+  <text x="586" y="95" text-anchor="middle" font-size="10.5" fill="#92400e">空间无法释放</text>
+  <text x="586" y="112" text-anchor="middle" font-size="10" fill="#78350f">lsof +L1 可定位</text>
+</svg>
+
+<p>如上图所示，内核回收一个文件数据块的条件是 <strong><code>i_nlink == 0</code>（没有目录项指向它）且 <code>i_count == 0</code>（没有任何进程打开它）</strong>。<code>rm</code> 只把 <code>i_nlink</code> 减到了 0，只要写进程没关 fd，<code>i_count</code> 就大于 0，进程继续往这块孤儿 <code>inode</code> 里写数据，<code>du</code> 遍历目录树自然看不见它。不想重启进程救急时，可以用 <code>: &gt; /proc/&lt;pid&gt;/fd/&lt;fd&gt;</code> 原地截断清空，或者规范地用 <code>mv</code> 改名后发信号让进程 <code>reopen</code> 日志。</p>
+<h2 id="0x03-文件锁：flock-与-fcntl-记录锁的致命差异"><a href="#0x03-文件锁：flock-与-fcntl-记录锁的致命差异" class="headerlink" title="0x03 文件锁：flock 与 fcntl 记录锁的致命差异"></a>0x03 文件锁：flock 与 fcntl 记录锁的致命差异</h2><p>遇到“读出旧值 -&gt; 修改 -&gt; 写回”或者守护进程单实例互斥，就得上文件锁。Linux 下常用的 <code>flock(2)</code>（BSD 锁）和 <code>fcntl(2)</code>（POSIX 记录锁）有两条基本铁律：</p>
+<ul>
+<li><strong>两套锁互不感知</strong>：进程 A 用 <code>flock</code> 锁住文件，进程 B 调 <code>fcntl</code> 照样能拿到排他写锁。同一个项目里千万别混用。</li>
+<li><strong>默认都是劝告锁（Advisory Lock）</strong>：拦君子不拦小人。如果进程 B 根本不调加锁接口、上来直接裸调 <code>write()</code>，内核不会阻拦。</li>
+</ul>
+<p>标准 POSIX <code>fcntl</code> 记录锁支持精确到<strong>字节区间</strong>加锁，代码很短：</p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="meta-keyword">include</span> <span class="meta-string">&lt;fcntl.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="meta-keyword">include</span> <span class="meta-string">&lt;unistd.h&gt;</span></span></span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">int</span> <span class="title">lock_region</span><span class="params">(<span class="keyword">int</span> fd, <span class="keyword">short</span> type, off_t offset, off_t len)</span> </span>&#123;</span><br><span class="line">    <span class="class"><span class="keyword">struct</span> <span class="title">flock</span> <span class="title">fl</span> = &#123;</span></span><br><span class="line">        .l_type   = type,      <span class="comment">// F_RDLCK (共享读锁) | F_WRLCK (排他写锁) | F_UNLCK</span></span><br><span class="line">        .l_whence = SEEK_SET,</span><br><span class="line">        .l_start  = offset,</span><br><span class="line">        .l_len    = len,       <span class="comment">// 0 表示直到 EOF（含后续扩容部分）</span></span><br><span class="line">    &#125;;</span><br><span class="line">    <span class="comment">// F_SETLK: 拿不到立即返回 -1 (EACCES/EAGAIN)</span></span><br><span class="line">    <span class="comment">// F_SETLKW: 阻塞等待直到拿到锁或被信号打断</span></span><br><span class="line">    <span class="keyword">return</span> fcntl(fd, F_SETLKW, &amp;fl);</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 用法示例：阻塞获取前 100 字节的排他写锁</span></span><br><span class="line"><span class="comment">// lock_region(fd, F_WRLCK, 0, 100);</span></span><br><span class="line"><span class="comment">// ... 读写临界区 ...</span></span><br><span class="line"><span class="comment">// lock_region(fd, F_UNLCK, 0, 100);</span></span><br></pre></td></tr></table></figure>
+<p>真正让人栽跟头的是<strong>锁绑定在哪个内核对象上</strong>：<code>flock</code> 绑在 <code>struct file</code> 上，而传统 POSIX <code>fcntl</code> 记录锁绑在 <strong><code>(进程 PID, inode)</code></strong> 二元组上。这会引发一个极其反直觉的事故：</p>
+<svg viewBox="0 0 680 210" style="width:100%;max-width:680px;height:auto;display:block;margin:16px auto;border:1px solid #e2e8f0;border-radius:8px;background:#fafbfc;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;">
+  <!-- Same Process Box -->
+  <rect x="18" y="18" width="236" height="172" rx="8" fill="#ffffff" stroke="#64748b" stroke-dasharray="5,3"/>
+  <text x="136" y="39" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">同一进程 (PID = 4321)</text>
+
+  <rect x="34" y="54" width="204" height="50" rx="6" fill="#eff6ff" stroke="#3b82f6"/>
+  <text x="136" y="75" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1d4ed8">线程 1：持有 fd1（读写中）</text>
+  <text x="136" y="92" text-anchor="middle" font-size="10.5" fill="#1e40af">已通过 fcntl(fd1, F_SETLK) 拿写锁</text>
+
+  <rect x="34" y="122" width="204" height="52" rx="6" fill="#fef2f2" stroke="#ef4444"/>
+  <text x="136" y="143" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b91c1c">线程 2 / 某库函数：临时打开 fd2</text>
+  <text x="136" y="161" text-anchor="middle" font-size="10.5" font-weight="700" fill="#dc2626">读完一行后调用 close(fd2) !</text>
+
+  <!-- Two struct files -->
+  <rect x="292" y="56" width="114" height="46" rx="6" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="349" y="77" text-anchor="middle" font-size="11" font-weight="600" fill="#334155">struct file #1</text>
+  <text x="349" y="93" text-anchor="middle" font-size="10" fill="#059669">fd1 仍打开</text>
+
+  <rect x="292" y="124" width="114" height="46" rx="6" fill="#fef2f2" stroke="#ef4444"/>
+  <text x="349" y="145" text-anchor="middle" font-size="11" font-weight="600" fill="#b91c1c">struct file #2</text>
+  <text x="349" y="161" text-anchor="middle" font-size="10" fill="#dc2626">被 close 销毁</text>
+
+  <line x1="238" y1="79" x2="290" y2="79" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="238" y1="147" x2="290" y2="147" stroke="#dc2626" stroke-width="1.4" marker-end="url(#arrRed)"/>
+
+  <!-- Inode + Lock table -->
+  <rect x="436" y="44" width="230" height="136" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+  <text x="551" y="67" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">data.db 的 struct inode</text>
+  <rect x="448" y="79" width="206" height="86" rx="6" fill="#fef2f2" stroke="#ef4444"/>
+  <text x="551" y="100" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">POSIX 记录锁表 (按 PID 归属)</text>
+  <text x="551" y="120" text-anchor="middle" font-size="10.5" fill="#dc2626">[PID=4321, 0..EOF, WRLCK]</text>
+  <text x="551" y="141" text-anchor="middle" font-size="10.5" font-weight="700" fill="#b91c1c">close(fd2) 触发整把锁直接清空！</text>
+  <text x="551" y="157" text-anchor="middle" font-size="9.5" fill="#7f1d1d">线程 1 的 fd1 瞬间变成无锁裸奔</text>
+
+  <line x1="406" y1="79" x2="434" y2="96" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+  <line x1="406" y1="147" x2="434" y2="128" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arrRed)"/>
+</svg>
+
+<p>只要当前进程关掉了指向该 <code>inode</code> 的<strong>任何一个</strong> fd（哪怕是某个底层库内部悄悄 <code>open</code> 读完又 <code>close</code> 的 <code>fd2</code>），内核就会把该 <code>PID</code> 在这个 <code>inode</code> 上登记的所有传统 <code>fcntl</code> 锁全部清零。这也是 SQLite 早期在多线程下踩过的大雷。到了 Linux 3.15，内核专门新增了 <strong>OFD 锁（<code>F_OFD_SETLK</code> / <code>F_OFD_SETLKW</code>，使用时把 <code>fl.l_pid</code> 设为 <code>0</code>）</strong>，把字节区间锁重新绑回 <code>struct file</code> 上，彻底修掉了这个历史包袱。</p>
+<h2 id="0x04-知名项目与标准库是怎么在底下兜底的"><a href="#0x04-知名项目与标准库是怎么在底下兜底的" class="headerlink" title="0x04 知名项目与标准库是怎么在底下兜底的"></a>0x04 知名项目与标准库是怎么在底下兜底的</h2><p>平时写业务代码很少直接调 <code>fcntl</code> 或操心 <code>inode</code>，往往是因为标准库、存储引擎和运维工具已经在底层把坑填平了。挑四个最典型的真实例子：</p>
+<ol>
+<li><p><strong>Go 标准库 <code>log</code> 与 <code>zap</code>：为什么加了缓冲写就会打乱多进程日志？</strong><br>平时用 Go 写日志，大家习惯 <code>os.OpenFile("app.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)</code>。Go 标准库 <code>log.Logger.Output</code> 在内部会先用一个内存 <code>[]byte</code> 把时间、行号、日志正文和末尾换行符拼成完整的一块，最后<strong>只调一次 <code>out.Write(buf)</code></strong>，对应底层单次 <code>write(2)</code> 系统调用，配合 <code>O_APPEND</code> 保证整行原子落盘。<br>但业务里一旦为了吞吐给 <code>zap</code> 套上 <code>zapcore.BufferedWriteSyncer</code>（默认攒够 256KB 刷一次盘），缓冲区写满触发 <code>Flush</code> 的边界大概率正好切在某条 JSON 日志的半截。单进程跑完全没问题，一旦在多进程共写同一文件的部署下跑，两个进程的半截日志立刻交错粘连，下游采集器解析 JSON 直接报错。</p>
+</li>
+<li><p><strong>BoltDB / Prometheus vs RocksDB：单机存储引擎怎么锁数据目录？</strong><br>本地嵌入式引擎绝不允许两个进程同时写同一份数据目录，但各家选的锁截然不同：</p>
+<ul>
+<li><strong>BoltDB（<code>etcd</code> 底层引擎 <code>bbolt</code>）和 Prometheus TSDB</strong>：打开数据文件后直接调 <code>syscall.Flock(fd, LOCK_EX | LOCK_NB)</code>。选 <code>flock</code> 图的就是省心：锁跟 <code>struct file</code> 走，不用担心同进程其他 goroutine 读文件关句柄把锁误伤了。</li>
+<li><strong>RocksDB（<code>env/io_posix.cc</code> 的 <code>LockFile</code>）</strong>：为了兼容部分支持 POSIX 锁的网络文件系统，RocksDB 在目录里建 <code>LOCK</code> 文件调 <code>fcntl</code>（新内核优先用 <code>F_OFD_SETLK</code>，老内核退回 <code>F_SETLK</code>）。同时因为传统 <code>F_SETLK</code> 对<strong>同一进程内的不同线程</strong>不互斥（同 PID 重复拿锁会直接覆盖成功），RocksDB 还在进程内存里额外维护了一张全局 <code>locked_files_</code> 集合做进程内互斥，用“内存表 + 文件锁”双保险堵死漏洞。</li>
+</ul>
+</li>
+<li><p><strong>SQLite 的“延迟 close”自救：硬抗 POSIX 记录锁缺陷</strong><br>业务在 Python 或 Go 里多线程并发开关 SQLite 连接时从来没丢过锁，是因为 SQLite 作者在底层替 POSIX 背了锅。翻开 SQLite 源码的 <code>src/os_unix.c</code>，能看到上百行注释专门吐槽 POSIX 记录锁的设计。为了防止线程 B 调 <code>sqlite3_close()</code> 关掉 <code>fd2</code> 时把线程 A 正在持有的同文件锁一把清空，SQLite 在进程内维护了按 <code>inode</code> 聚合的全局引用计数（<code>unixInodeInfo</code>）：只要检测到同进程还有其他连接拿着这个文件的锁，<strong>调关闭接口时根本不敢真调操作系统的 <code>close(fd)</code>，而是把废弃的 <code>fd</code> 暂存在 <code>pUnused</code> 链表里捂着</strong>，等全进程最后一把锁释放了才统一真关。</p>
+</li>
+<li><p><strong>Nginx 日志切割与 Git 的 <code>index.lock</code>：无锁胜有锁</strong></p>
+<ul>
+<li><strong>Nginx + <code>logrotate</code></strong>：切割 <code>access.log</code> 时绝不直接 <code>rm</code>，而是先 <code>mv access.log access.log.1</code>（只改目录项，Master 和所有 Worker 手里的 fd 继续往原 <code>inode</code> 里写，一条请求日志都不丢），随后执行 <code>kill -USR1</code>；Worker 收到信号后重新 <code>open("access.log")</code> 指向新 <code>inode</code>，再从容 <code>close</code> 老 fd，空间平滑释放。</li>
+<li><strong>Git 更新 <code>.git/index</code></strong>：Git 从不用 <code>flock/fcntl</code> 原地改暂存区文件，而是调 <code>open(".git/index.lock", O_RDWR | O_CREAT | O_EXCL, 0666)</code>。内核保证 <code>O_CREAT | O_EXCL</code> 在文件已存在时原子失败（充当跨进程互斥锁），Git 把完整的暂存区新内容和 SHA-1 校验和全部写进 <code>index.lock</code> 并刷盘后，最后一步调 <code>rename("index.lock", "index")</code>：一个动作同时完成了“原子发布新内容”和“删除 <code>.lock</code> 释放锁”。</li>
+</ul>
+</li>
+</ol>
+<h2 id="0x05-场景速查表"><a href="#0x05-场景速查表" class="headerlink" title="0x05 场景速查表"></a>0x05 场景速查表</h2><p>最后把常见并发场景对应的做法压成一张表，写代码时按图索骥即可：</p>
+<div style="overflow-x:auto;">
+<table>
+<thead>
+<tr>
+<th>工程场景</th>
+<th>推荐方案</th>
+<th>避坑要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>多进程写同一份日志</td>
+<td><code>open</code> 带 <code>O_APPEND</code> + 单次 <code>write()</code></td>
+<td>别套 <code>BufferedWriteSyncer</code> / <code>fprintf</code> 切碎单行；切割用 <code>mv + USR1</code></td>
+</tr>
+<tr>
+<td>守护进程/引擎单实例互斥</td>
+<td><code>flock(fd, LOCK_EX | LOCK_NB)</code></td>
+<td><code>bbolt</code> / Prometheus 同款；同进程多线程重复开库需额外内存态互斥</td>
+</tr>
+<tr>
+<td>局部字节区间锁 / 多线程持锁</td>
+<td><code>fcntl(fd, F_OFD_SETLK, &amp;fl)</code></td>
+<td>避开传统 <code>F_SETLK</code> 被同进程 <code>close(fd2)</code> 误释放的大雷</td>
+</tr>
+<tr>
+<td>配置或状态文件更新（零脏读）</td>
+<td><code>O_CREAT|O_EXCL</code> 写 <code>.lock</code> -&gt; <code>fsync</code> -&gt; <code>rename</code></td>
+<td>Git <code>index.lock</code> 同款；临时文件必须与目标文件在同一挂载点</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="0x06-参考资料"><a href="#0x06-参考资料" class="headerlink" title="0x06 参考资料"></a>0x06 参考资料</h2><ul>
+<li>W. Richard Stevens, <em>Advanced Programming in the UNIX Environment (APUE)</em>, Chapter 3 (File I/O) &amp; Chapter 14.3 (Record Locking)</li>
+<li>Linux man-pages: <a href="https://man7.org/linux/man-pages/man2/open.2.html" target="_blank" rel="noopener">open(2)</a>, <a href="https://man7.org/linux/man-pages/man2/flock.2.html" target="_blank" rel="noopener">flock(2)</a>, <a href="https://man7.org/linux/man-pages/man2/fcntl.2.html" target="_blank" rel="noopener">fcntl(2)</a></li>
+<li>LWN.net: <a href="https://lwn.net/Articles/586904/" target="_blank" rel="noopener">File-private POSIX locks (Open file description locks)</a></li>
+<li>SQLite Source: <a href="https://github.com/sqlite/sqlite/blob/master/src/os_unix.c" target="_blank" rel="noopener"><code>src/os_unix.c</code> (POSIX advisory lock &amp; pending close workaround)</a></li>
+</ul>
+<blockquote>
+<p>本文完。</p>
+</blockquote>
+</div><div class="tags"><a href="/tags/linux-record-locking/">linux, record locking</a></div><div class="post-nav"><a class="pre" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a><a class="next" href="/2019/10/22/hello-world/">Hello World</a></div></div></div></div><div class="pure-u-1-4 hidden_mid_and_down"><div id="sidebar"><div class="widget" id="toc-widget"><div class="widget-title"><i class="fa fa-list-ul"> 文章目录</i></div><ul class="toc-widget-list"><li><a href="#0x00-先给结论" class="active">0x00 先给结论</a></li><li><a href="#0x01-为什么各自-open-会写覆盖，而-fork-和-O-APPEND-不会？">0x01 各自 open 覆盖 vs fork / O_APPEND</a></li><li><a href="#0x02-一个在写，另一个-rm-删文件：幽灵文件是怎么占满磁盘的">0x02 写时 rm：幽灵文件占满磁盘</a></li><li><a href="#0x03-文件锁：flock-与-fcntl-记录锁的致命差异">0x03 文件锁：flock 与 fcntl 致命差异</a></li><li><a href="#0x04-知名项目与标准库是怎么在底下兜底的">0x04 知名项目与标准库底层兜底</a></li><li><a href="#0x05-场景速查表">0x05 场景速查表</a></li><li><a href="#0x06-参考资料">0x06 参考资料</a></li></ul></div><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script><script>
+(function() {
+  var links = document.querySelectorAll('.toc-widget-list a');
+  if (!links.length) return;
+  var headings = Array.prototype.map.call(links, function(a) {
+    return document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+  }).filter(Boolean);
+  function onScroll() {
+    var y = window.scrollY + 110;
+    var cur = headings[0];
+    for (var i = 0; i < headings.length; i++) {
+      if (headings[i].offsetTop <= y) cur = headings[i];
+    }
+    if (!cur) return;
+    for (var j = 0; j < links.length; j++) {
+      var match = decodeURIComponent(links[j].getAttribute('href').slice(1)) === cur.id;
+      links[j].classList.toggle('active', match);
+    }
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+})();
+</script></div></body></html>

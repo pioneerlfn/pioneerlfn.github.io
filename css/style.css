@@ -220,8 +220,7 @@ div {
     line-height: 1.77;
     color: #444;
     padding-top: 15px;
-    text-align: justify;
-    text-justify: distribute;
+    text-align: left;
     word-break: normal; }
     .post .post-content h2 {
       margin: 1.4em 0 1.1em;
@@ -236,10 +235,12 @@ div {
       word-break: break-word;
       overflow-wrap: break-word; }
       .post .post-content p code {
-        display: inline-block;
-        margin: 0 5px;
-        padding: 0 5px;
-        background: #f7f8f8;
+        display: inline;
+        margin: 0 3px;
+        padding: 2px 5px;
+        border-radius: 3px;
+        background: #f3f4f6;
+        word-break: break-word;
         font-family: Menlo, Consolas, monospace !important; }
       .post .post-content p a {
         color: #01579f;
@@ -270,10 +271,12 @@ div {
       .post .post-content ul ul, .post .post-content ol ul {
         margin: 0; }
       .post .post-content ul code, .post .post-content ol code {
-        display: inline-block;
-        margin: 0 5px;
-        padding: 0px 5px;
-        background: #f7f8f8;
+        display: inline;
+        margin: 0 3px;
+        padding: 2px 5px;
+        border-radius: 3px;
+        background: #f3f4f6;
+        word-break: break-word;
         font-family: Menlo, Consolas, monospace !important; }
       .post .post-content ul a, .post .post-content ol a {
         color: #01579f;
