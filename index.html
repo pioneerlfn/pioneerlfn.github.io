@@ -80,15 +80,29 @@
     flex-shrink: 0;
   }
   .yun-lyric {
+    position: relative;
     font-size: 12.5px;
     color: #0f766e;
     line-height: 1.4;
+    min-width: 0;
+    flex: 1;
+    height: 1.4em;
+    overflow: hidden;
+  }
+  .yun-lyric-text {
+    display: block;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     text-align: right;
-    min-width: 0;
-    flex: 1;
+  }
+  .yun-lyric.is-sand .yun-lyric-text { opacity: 0; }
+  .yun-lyric-sand {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
   }
   .yun-eq-wrap {
     width: 100%;
@@ -168,13 +182,54 @@
     font-size: 13px;
   }
   .yun-mute-btn:hover { color: #0f766e; }
+  .yun-skip-btn,
+  .yun-list-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    padding: 0;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    font-size: 12px;
+    line-height: 22px;
+  }
+  .yun-skip-btn:hover,
+  .yun-list-btn:hover,
+  .yun-list-btn.open { color: #0f766e; }
+  .yun-list {
+    list-style: none;
+    margin: 0;
+    padding: 4px 0 0;
+    display: none;
+  }
+  .yun-list.open { display: block; }
+  .yun-list li { margin: 0; padding: 0; }
+  .yun-list button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    padding: 5px 2px;
+    font-size: 13px;
+    color: #334155;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .yun-list button.active { color: #0f766e; font-weight: 700; }
   @media print, screen and (max-width: 48em) {
     #header { padding-top: 14px; }
     .yun-player { margin: 0 0 12px; padding: 10px 12px; gap: 10px; }
+    .yun-bar-row { flex-wrap: wrap; row-gap: 4px; }
+    .yun-progress { flex: 1 0 100%; order: -1; }
   }
 </style><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">LFN</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div>
 <div class="yun-player" id="yunPlayer">
-  <button type="button" class="yun-disc-btn" id="yunPlayBtn" aria-label="播放或暂停《从别后》" title="播放 / 暂停">
+  <button type="button" class="yun-disc-btn" id="yunPlayBtn" aria-label="播放或暂停《C'est La Vie》" title="播放 / 暂停">
     <svg class="yun-disc-svg" viewBox="0 0 64 64" aria-hidden="true">
       <defs>
         <radialGradient id="yunDiscBg" cx="50%" cy="50%" r="50%">
@@ -194,25 +249,29 @@
   </button>
   <div class="yun-main">
     <div class="yun-top">
-      <span class="yun-title">从别后</span>
-      <span class="yun-lyric" id="yunLyric">一片云落入掌心，渺渺万里何处去</span>
+      <span class="yun-title">C'est La Vie</span>
+      <span class="yun-lyric" id="yunLyric"><span class="yun-lyric-text" id="yunLyricText"></span><canvas class="yun-lyric-sand" id="yunLyricSand" aria-hidden="true"></canvas></span>
     </div>
     <div class="yun-eq-wrap" aria-hidden="true">
       <canvas class="yun-eq-canvas" id="yunEqCanvas"></canvas>
     </div>
     <div class="yun-bar-row">
+      <button type="button" class="yun-skip-btn" id="yunPrev" title="上一首" aria-label="上一首"><i class="fa fa-step-backward"></i></button>
       <div class="yun-progress" id="yunProg" title="点击或拖动跳转进度">
         <div class="yun-progress-track">
           <div class="yun-progress-fill" id="yunProgFill"><span class="yun-progress-thumb"></span></div>
         </div>
       </div>
-      <span class="yun-time" id="yunTime">00:00 / 04:37</span>
+      <button type="button" class="yun-skip-btn" id="yunNext" title="下一首" aria-label="下一首"><i class="fa fa-step-forward"></i></button>
+      <span class="yun-time" id="yunTime">00:00 / 03:37</span>
       <button type="button" class="yun-mute-btn" id="yunMuteBtn" title="静音 / 取消静音" aria-label="静音切换">
         <i class="fa fa-volume-up" id="yunVolIcon"></i>
       </button>
+      <button type="button" class="yun-list-btn" id="yunListBtn" title="歌单" aria-label="展开或收起歌单" aria-expanded="false"><i class="fa fa-list"></i></button>
     </div>
+    <ol class="yun-list" id="yunList"></ol>
   </div>
-  <audio id="yunAudio" preload="metadata" loop src="/music/cong-bie-hou-pure.m4a"></audio>
+  <audio id="yunAudio" preload="metadata"></audio>
 </div>
 <div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container">
 <div class="post"><h1 class="post-title"><a href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></h1><div class="post-meta">2019-12-12</div><div class="post-content"><h2 id="0x00"><a href="#0x00" class="headerlink" title="0x00"></a>0x00</h2><p>今天看了这篇<a href="https://mp.weixin.qq.com/s/Lsm-BMdKCKNQjRndNCLwLw" target="_blank" rel="noopener">Go 标准库源码学习（一）详解短小精悍的 Once</a> 之后，感觉对Go语言中的<code>atomic</code>理解又进一步，记录一下。</p></div><p class="readmore"><a href="/2019/12/12/go-sync-Once/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></h1><div class="post-meta">2019-12-02</div><div class="post-content"><figure class="highlight plain"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">环境:</span><br><span class="line">OS: Linux</span><br><span class="line">release: Ubuntu 18.04.1</span><br><span class="line">version: generic 5.0.0-36</span><br></pre></td></tr></table></figure></div><p class="readmore"><a href="/2019/12/02/shadowsocks/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><blockquote>
@@ -220,45 +279,32 @@
 </blockquote>
 <h2 id="0x00-先给结论"><a href="#0x00-先给结论" class="headerlink" title="0x00 先给结论"></a>0x00 先给结论</h2><p>两个进程同时操作同一个本地普通文件，到底会发生什么，完全取决于<strong>怎么打开</strong>和<strong>怎么操作</strong>：各自 <code>open</code> 不带 <code>O_APPEND</code> 会互相覆盖；带 <code>O_APPEND</code> 或 <code>fork</code> 共享句柄则顺序追加；需要“先读后改再写”必须上文件锁（整文件用 <code>flock</code>，字节区间优先用 <code>F_OFD_SETLK</code>）；改配置文件防脏读则直接用 <code>写临时文件 + fsync + rename</code> 原子替换……</p></div><p class="readmore"><a href="/2019/10/22/two-process-one-file/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/hello-world/">Hello World</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><p>Welcome to <a href="https://hexo.io/" target="_blank" rel="noopener">Hexo</a>! This is your very first post. Check <a href="https://hexo.io/docs/" target="_blank" rel="noopener">documentation</a> for more info. If you get any problems when using Hexo, you can find the answer in <a href="https://hexo.io/docs/troubleshooting.html" target="_blank" rel="noopener">troubleshooting</a> or you can ask me on <a href="https://github.com/hexojs/hexo/issues" target="_blank" rel="noopener">GitHub</a>.</p></div><p class="readmore"><a href="/2019/10/22/hello-world/">Read More</a></p></div></div></div><div class="pure-u-1-4 hidden_mid_and_down"><div id="sidebar"><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script><script>
 (function() {
-  var LRC = [
-    [0, "一片云落入掌心，渺渺万里何处去"],
-    [21.0, "一片云落入掌心，渺渺万里何处去"],
-    [29.2, "只记取离别时的你，趁月朗风清"],
-    [37.8, "转身过不知归期，愿我如那时的风"],
-    [46.5, "拂过你的发鬓，轻拥着你"],
-    [53.5, "枉将箫声吹尽，沧海一遇却难找寻"],
-    [62.2, "前路崇山峻岭不再有你同行"],
-    [70.8, "纵使微茫如烟，纵有万般思念"],
-    [79.2, "流光总将故人搁浅在断简残篇，不成眠"],
-    [87.8, "不等谁来证明，不必狂歌痛饮"],
-    [96.2, "唯盼重相见，归来时一醉明月"],
-    [125.2, "这片云不知归期，渺渺万里何处去"],
-    [133.5, "只记取离别时的你，仍年少意气"],
-    [142.0, "经年过却难忘记，愿我如那时的风"],
-    [151.0, "拂去尘世俗名，轻拥着你"],
-    [158.0, "苍穹箫声吹尽，此生魂梦已逐君去"],
-    [166.5, "前路崇山峻岭不再有你同行"],
-    [175.0, "纵使微茫如烟，纵有万般思念"],
-    [183.5, "流光总将故人搁浅在断简残篇，不成眠"],
-    [192.0, "不等谁来证明，不必狂歌痛饮"],
-    [200.5, "唯盼重相见，我如倦鸟归林"],
-    [209.2, "纵使微茫如烟，纵有万般思念"],
-    [217.5, "流光总将故人搁浅在断简残篇，不成眠"],
-    [226.0, "不理白驹过隙，不信生死有命"],
-    [234.5, "唯盼重相见，归来时一醉明月"],
-    [247.0, "余音渐远 · 唯盼重相见，归来时一醉明月"]
-  ];
-
+  var playlist = [];
+  var current = 0;
+  var LRC = [[0, ""]];
   var audio = document.getElementById("yunAudio");
   var player = document.getElementById("yunPlayer");
   var playBtn = document.getElementById("yunPlayBtn");
   var playIcon = document.getElementById("yunPlayIcon");
   var lyricEl = document.getElementById("yunLyric");
+  var lyricText = document.getElementById("yunLyricText");
+  var sandCanvas = document.getElementById("yunLyricSand");
+  var sandCtx = sandCanvas.getContext("2d");
+  var sandParts = [];
+  var sandRaf = 0;
+  var sandPhase = "";
+  var sandTarget = null;
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var prog = document.getElementById("yunProg");
   var progFill = document.getElementById("yunProgFill");
   var timeEl = document.getElementById("yunTime");
   var muteBtn = document.getElementById("yunMuteBtn");
   var volIcon = document.getElementById("yunVolIcon");
+  var titleEl = document.querySelector(".yun-title");
+  var prevBtn = document.getElementById("yunPrev");
+  var nextBtn = document.getElementById("yunNext");
+  var listBtn = document.getElementById("yunListBtn");
+  var listEl = document.getElementById("yunList");
 
   function fmt(sec) {
     if (!isFinite(sec) || sec < 0) return "00:00";
@@ -291,15 +337,179 @@
   var isDragging = false;
   var FALLBACK_DUR = 277.1;
 
-  function updateLyricForTime(ct) {
+  function fitLine(ctx, text, maxW) {
+    if (!text || ctx.measureText(text).width <= maxW) return text || "";
+    var ell = "…";
+    var lo = 0;
+    var hi = text.length;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(text.slice(0, mid) + ell).width <= maxW) lo = mid;
+      else hi = mid - 1;
+    }
+    return text.slice(0, lo) + ell;
+  }
+
+  function sampleLine(text, incoming) {
+    var dpr = window.devicePixelRatio || 1;
+    var w = lyricEl.clientWidth;
+    var h = lyricEl.clientHeight || 18;
+    if (w < 2 || h < 2) return [];
+    sandCanvas.width = Math.round(w * dpr);
+    sandCanvas.height = Math.round(h * dpr);
+    sandCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sandCtx.clearRect(0, 0, w, h);
+    sandCtx.font = getComputedStyle(lyricText).font;
+    sandCtx.fillStyle = "#0f766e";
+    sandCtx.textAlign = "right";
+    sandCtx.textBaseline = "middle";
+    sandCtx.fillText(fitLine(sandCtx, text, w - 1), w - 1, h / 2);
+    var img = sandCtx.getImageData(0, 0, sandCanvas.width, sandCanvas.height);
+    sandCtx.clearRect(0, 0, w, h);
+    var step = Math.max(2, Math.round(2 * dpr));
+    var parts = [];
+    for (var y = 0; y < img.height; y += step) {
+      for (var x = 0; x < img.width; x += step) {
+        if (img.data[(y * img.width + x) * 4 + 3] < 90) continue;
+        var px = x / dpr;
+        var py = y / dpr;
+        var grain = 1.4 + Math.random() * 1.3;
+        if (incoming) {
+          parts.push({
+            x: px - 36 - Math.random() * 56,
+            y: py + (Math.random() - 0.5) * 16,
+            tx: px,
+            ty: py,
+            a: 0.2,
+            s: grain
+          });
+        } else {
+          parts.push({
+            x: px,
+            y: py,
+            vx: 0.9 + Math.random() * 1.1,
+            vy: (Math.random() - 0.5) * 0.9,
+            a: 1,
+            s: grain
+          });
+        }
+      }
+    }
+    return parts;
+  }
+
+  function paintSand() {
+    var w = lyricEl.clientWidth;
+    var h = lyricEl.clientHeight || 18;
+    sandCtx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+    sandCtx.clearRect(0, 0, w, h);
+    for (var i = 0; i < sandParts.length; i++) {
+      var p = sandParts[i];
+      if (p.a <= 0.02) continue;
+      var mix = sandPhase === "out" ? 1 - p.a : 1 - p.a;
+      sandCtx.globalAlpha = p.a;
+      sandCtx.fillStyle = "rgb(" +
+        Math.round(15 + 181 * mix) + "," +
+        Math.round(118 + 50 * mix) + "," +
+        Math.round(110 + 10 * mix) + ")";
+      sandCtx.fillRect(p.x, p.y, p.s, p.s);
+    }
+    sandCtx.globalAlpha = 1;
+  }
+
+  function stopSand() {
+    if (sandRaf) cancelAnimationFrame(sandRaf);
+    sandRaf = 0;
+    sandPhase = "";
+    sandParts = [];
+    sandTarget = null;
+    lyricEl.classList.remove("is-sand");
+    sandCtx.clearRect(0, 0, sandCanvas.width, sandCanvas.height);
+  }
+
+  function showLyric(line) {
+    stopSand();
+    lyricText.textContent = line;
+  }
+
+  function blowIn(line) {
+    lyricText.textContent = line;
+    if (!line) {
+      showLyric(line);
+      return;
+    }
+    sandParts = sampleLine(line, true);
+    sandPhase = "in";
+    sandTarget = line;
+    lyricEl.classList.add("is-sand");
+    if (!sandParts.length) {
+      showLyric(line);
+      return;
+    }
+    var tickIn = function() {
+      var far = 0;
+      for (var i = 0; i < sandParts.length; i++) {
+        var p = sandParts[i];
+        p.x += (p.tx - p.x) * 0.065;
+        p.y += (p.ty - p.y) * 0.065;
+        p.a = Math.min(1, p.a + 0.025);
+        far += Math.abs(p.tx - p.x) + Math.abs(p.ty - p.y);
+      }
+      paintSand();
+      if (far / sandParts.length < 0.8) {
+        showLyric(line);
+        return;
+      }
+      sandRaf = requestAnimationFrame(tickIn);
+    };
+    sandRaf = requestAnimationFrame(tickIn);
+  }
+
+  function blowOut(from, to) {
+    sandParts = sampleLine(from, false);
+    sandPhase = "out";
+    sandTarget = to;
+    lyricEl.classList.add("is-sand");
+    if (!sandParts.length) {
+      blowIn(to);
+      return;
+    }
+    var tickOut = function() {
+      var alive = false;
+      for (var i = 0; i < sandParts.length; i++) {
+        var p = sandParts[i];
+        p.x += p.vx;
+        p.vx += 0.035;
+        p.y += p.vy;
+        p.vy += Math.sin(p.x * 0.08) * 0.015;
+        p.a -= 0.011;
+        if (p.a > 0.05 && p.x < lyricEl.clientWidth + 6) alive = true;
+      }
+      paintSand();
+      if (sandTarget !== to) return;
+      if (!alive) {
+        blowIn(to);
+        return;
+      }
+      sandRaf = requestAnimationFrame(tickOut);
+    };
+    sandRaf = requestAnimationFrame(tickOut);
+  }
+
+  function updateLyricForTime(ct, animate) {
     var line = LRC[0][1];
     for (var i = 0; i < LRC.length; i++) {
       if (ct >= LRC[i][0]) line = LRC[i][1];
       else break;
     }
-    if (lyricEl.textContent !== line) {
-      lyricEl.textContent = line;
+    if (line === lyricText.textContent || line === sandTarget) return;
+    if (!animate || isDragging || reduceMotion) {
+      showLyric(line);
+      return;
     }
+    if (sandRaf) cancelAnimationFrame(sandRaf);
+    if (!lyricText.textContent) blowIn(line);
+    else blowOut(lyricText.textContent, line);
   }
 
   function renderProgress() {
@@ -308,7 +518,7 @@
     var ct = audio.currentTime || 0;
     progFill.style.width = Math.min(100, (ct / dur) * 100).toFixed(2) + "%";
     timeEl.textContent = fmt(ct) + " / " + fmt(dur);
-    updateLyricForTime(ct);
+    updateLyricForTime(ct, true);
   }
 
   audio.addEventListener("timeupdate", renderProgress);
@@ -368,6 +578,83 @@
   muteBtn.addEventListener("click", function() {
     audio.muted = !audio.muted;
     volIcon.className = audio.muted ? "fa fa-volume-off" : "fa fa-volume-up";
+  });
+
+  function markActive() {
+    var buttons = listEl.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].classList.toggle("active", i === current);
+    }
+  }
+
+  function renderList() {
+    listEl.textContent = "";
+    playlist.forEach(function(track, i) {
+      var li = document.createElement("li");
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = track.title;
+      btn.addEventListener("click", function() { loadTrack(i, true); });
+      li.appendChild(btn);
+      listEl.appendChild(li);
+    });
+    markActive();
+  }
+
+  function setMediaSession(track) {
+    if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
+    navigator.mediaSession.metadata = new MediaMetadata({ title: track.title });
+  }
+
+  function loadTrack(index, autoplay) {
+    if (!playlist.length) return;
+    current = (index + playlist.length) % playlist.length;
+    var track = playlist[current];
+    LRC = (track.lrc && track.lrc.length) ? track.lrc : [[0, ""]];
+    FALLBACK_DUR = track.duration || 0;
+    isDragging = false;
+    titleEl.textContent = track.title;
+    playBtn.setAttribute("aria-label", "播放或暂停《" + track.title + "》");
+    markActive();
+    setMediaSession(track);
+    progFill.style.width = "0%";
+    updateLyricForTime(0);
+    timeEl.textContent = fmt(0) + " / " + fmt(FALLBACK_DUR);
+    audio.src = track.src;
+    if (autoplay) audio.play().catch(function(){});
+  }
+
+  prevBtn.addEventListener("click", function() { loadTrack(current - 1, true); });
+  nextBtn.addEventListener("click", function() { loadTrack(current + 1, true); });
+  listBtn.addEventListener("click", function() {
+    var open = listEl.classList.toggle("open");
+    listBtn.classList.toggle("open", open);
+    listBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  audio.addEventListener("ended", function() { loadTrack(current + 1, true); });
+
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler("previoustrack", function() { loadTrack(current - 1, true); });
+      navigator.mediaSession.setActionHandler("nexttrack", function() { loadTrack(current + 1, true); });
+      navigator.mediaSession.setActionHandler("play", function() { audio.play(); });
+      navigator.mediaSession.setActionHandler("pause", function() { audio.pause(); });
+    } catch (err) {}
+  }
+
+  fetch("/music/playlist.json").then(function(res) {
+    if (!res.ok) throw new Error(String(res.status));
+    return res.json();
+  }).then(function(data) {
+    playlist = data;
+    renderList();
+    var start = 0;
+    for (var i = 0; i < playlist.length; i++) {
+      if (playlist[i].id === "cest-la-vie") start = i;
+    }
+    loadTrack(start, false);
+  }).catch(function() {
+    lyricText.textContent = "歌单加载失败";
   });
 
   // Retro Cassette-Deck Segmented LED Spectrum Visualizer (Web Audio API)
