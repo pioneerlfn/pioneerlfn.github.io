@@ -5,6 +5,7 @@
     "src": "/music/cong-bie-hou-pure.m4a",
     "duration": 277.1,
     "bvid": "BV1SQ4y1x7rW",
+    "cover": "/music/cong-bie-hou-cover.jpg",
     "lrc": [
       [0, "一片云落入掌心，渺渺万里何处去"],
       [21.0, "一片云落入掌心，渺渺万里何处去"],
@@ -40,6 +41,7 @@
     "src": "/music/cest-la-vie-pure.m4a",
     "duration": 217.4,
     "bvid": "BV1TJ41187fc",
+    "cover": "/music/cest-la-vie-cover.jpg",
     "lrc": [
       [0, ""]
     ]
