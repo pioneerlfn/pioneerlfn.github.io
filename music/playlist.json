@@ -45,5 +45,27 @@
     "lrc": [
       [0, ""]
     ]
+  },
+  {
+    "id": "crazy",
+    "title": "Crazy",
+    "src": "/music/crazy-pure.m4a",
+    "duration": 242.0,
+    "bvid": "BV1dM4m1C7XV",
+    "cover": "/music/crazy-cover.jpg",
+    "lrc": [
+      [0, ""]
+    ]
+  },
+  {
+    "id": "give-up",
+    "title": "Give Up",
+    "src": "/music/give-up-pure.m4a",
+    "duration": 257.7,
+    "bvid": "BV1j94y1a7GX",
+    "cover": "/music/give-up-cover.jpg",
+    "lrc": [
+      [0, ""]
+    ]
   }
 ]
