@@ -1,25 +1,118 @@
 <!DOCTYPE html><html lang="en"><head><meta http-equiv="content-type" content="text/html; charset=utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" name="viewport"><meta content="yes" name="apple-mobile-web-app-capable"><meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"><meta content="telephone=no" name="format-detection"><meta name="description"><title>LFN</title><link rel="stylesheet" type="text/css" href="/css/style.css?v=0.0.0"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/normalize/8.0.1/normalize.min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/pure-min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/grids-responsive-min.css"><link rel="stylesheet" href="//lib.baomitu.com/font-awesome/4.7.0/css/font-awesome.min.css"><style>
+  body {
+    background-color: #faf9f6;
+    color: #27272a;
+  }
   #header {
-    padding-top: 20px;
+    padding: 20px 0 0;
+    min-height: auto;
+    border-bottom: 1px solid #e7e5df;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
   }
   #header .site-name {
+    display: block;
+    margin-bottom: 10px;
+  }
+  #header .site-name #logo {
+    font: 700 22px/1.1 Georgia, "Times New Roman", "Songti SC", serif;
+    letter-spacing: 0.1em;
+    color: #18181b;
+  }
+  #header .site-name #logo:hover {
+    color: #52525b;
+  }
+  #header .site-name .description {
     display: none;
   }
-  .yun-player {
-    margin: 0 0 46px;
-    padding: 11px 16px;
-    border: 1px solid #dbe4ee;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #ffffff 0%, #f4f9fa 100%);
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-    display: flex;
-    align-items: center;
-    gap: 14px;
+  #header #nav-menu {
+    position: static;
+    margin: 0 0 -1px;
   }
+  #header #nav-menu a {
+    color: #71717a;
+    font-size: 13px;
+    padding: 4px 16px;
+    border-radius: 6px 6px 0 0;
+  }
+  #header #nav-menu a:hover {
+    color: #18181b;
+    border-bottom-color: #18181b;
+  }
+  #header #nav-menu a.current {
+    color: #18181b;
+    font-weight: 600;
+    border-color: #e7e5df;
+    border-bottom-color: #faf9f6;
+    background: #faf9f6;
+  }
+  .body_container:has(.yun-home) {
+    max-width: 1360px;
+    padding-left: 36px;
+    padding-right: 36px;
+  }
+  .yun-home {
+    display: grid;
+    grid-template-columns: 344px minmax(0, 1fr);
+    column-gap: 48px;
+    align-items: start;
+    margin-top: 26px;
+  }
+  .yun-side {
+    min-width: 0;
+  }
+
+  /* Dark tactile vinyl deck anchor */
+  .yun-deck {
+    position: relative;
+    border-radius: 16px;
+    background: #16171a;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow:
+      0 20px 42px -18px rgba(15, 23, 42, 0.36),
+      0 6px 14px -6px rgba(15, 23, 42, 0.18);
+    overflow: hidden;
+    color: #f4f4f5;
+  }
+  .yun-ambient {
+    position: absolute;
+    inset: -24px;
+    background-size: cover;
+    background-position: center;
+    filter: blur(40px) saturate(1.35);
+    opacity: 0.22;
+    transform: scale(1.15);
+    pointer-events: none;
+    transition: background-image 0.5s ease, opacity 0.5s ease;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
+  }
+  .yun-player,
+  .yun-stage {
+    position: relative;
+    z-index: 1;
+  }
+  .yun-side .yun-player { margin: 0; width: 100%; box-sizing: border-box; }
+  .yun-side .yun-lyric { display: none; }
+
+  .yun-player {
+    margin: 0;
+    padding: 20px 20px 14px;
+    border: none;
+    background: transparent;
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: center;
+  }
+  .yun-seek-row,
+  .yun-bar-row { grid-column: 1 / -1; }
+
   .yun-disc-btn {
     position: relative;
-    width: 80px;
-    height: 80px;
+    width: 84px;
+    height: 84px;
     border: none;
     padding: 0;
     cursor: pointer;
@@ -29,12 +122,14 @@
     overflow: visible;
   }
   .yun-disc-svg {
-    width: 80px;
-    height: 80px;
+    width: 84px;
+    height: 84px;
     display: block;
     border-radius: 50%;
-    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
-    animation: yun-spin 8.5s linear infinite;
+    box-shadow:
+      0 8px 20px rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(255, 255, 255, 0.08);
+    animation: yun-spin 9s linear infinite;
     animation-play-state: paused;
   }
   .yun-player.playing .yun-disc-svg {
@@ -42,11 +137,11 @@
   }
   .yun-vinyl-sheen {
     position: absolute;
-    inset: 7px;
+    inset: 6px;
     border-radius: 50%;
     background:
-      radial-gradient(circle at 50% 50%, transparent 0 33%, rgba(255,255,255,0.16) 34%, transparent 48%),
-      linear-gradient(118deg, rgba(255,255,255,0.22), transparent 42%, transparent 64%, rgba(255,255,255,0.06));
+      radial-gradient(circle at 50% 50%, transparent 0 33%, rgba(255,255,255,0.14) 34%, transparent 48%),
+      linear-gradient(122deg, rgba(255,255,255,0.2), transparent 40%, transparent 66%, rgba(255,255,255,0.06));
     pointer-events: none;
     z-index: 1;
   }
@@ -54,14 +149,14 @@
     position: absolute;
     width: 44px;
     height: 56px;
-    right: -2px;
-    top: -16px;
+    right: -6px;
+    top: -15px;
     z-index: 2;
     pointer-events: none;
     transform-origin: 78% 12%;
     transform: rotate(-18deg);
-    transition: transform 0.45s ease;
-    filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.35));
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
   }
   .yun-player.playing .yun-tonearm {
     transform: rotate(0deg);
@@ -74,51 +169,90 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 16px;
-    height: 16px;
-    margin: -8px 0 0 -8px;
+    width: 24px;
+    height: 24px;
+    margin: -12px 0 0 -12px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(15, 23, 42, 0.38);
+    background: rgba(15, 16, 20, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.24);
     border-radius: 50%;
-    color: #fff;
-    font-size: 8px;
+    color: #fdf6ec;
+    font-size: 9px;
     z-index: 3;
-    transition: background 0.15s ease;
+    transition: background 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
+    opacity: 0.92;
   }
   .yun-play-badge .fa-play { margin-left: 2px; }
+  .yun-player.playing .yun-play-badge {
+    opacity: 0;
+  }
   .yun-disc-btn:hover .yun-play-badge {
-    background: rgba(15, 118, 110, 0.82);
+    opacity: 1;
+    background: rgba(212, 163, 115, 0.92);
+    border-color: rgba(255, 255, 255, 0.4);
+    color: #16171a;
+    transform: scale(1.06);
   }
   @media (prefers-reduced-motion: reduce) {
     .yun-disc-svg { animation: none; }
     .yun-tonearm { transition: none; }
   }
+
   .yun-main {
-    flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
+  }
+  .yun-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-family: Menlo, Consolas, monospace !important;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: rgba(244, 244, 245, 0.46);
+    line-height: 1;
+  }
+  .yun-status-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(244, 244, 245, 0.28);
+    transition: background 0.25s ease, box-shadow 0.25s ease;
+  }
+  .yun-player.playing .yun-status-dot {
+    background: #e5b887;
+    box-shadow: 0 0 8px rgba(229, 184, 135, 0.75);
+  }
+  .yun-player.playing .yun-status-text {
+    color: #e5b887;
   }
   .yun-top {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     min-width: 0;
   }
   .yun-title {
-    font-size: 15px;
-    font-weight: 700;
-    color: #1e293b;
-    flex-shrink: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif !important;
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 1.25;
+    color: #faf7f2;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .yun-lyric {
     position: relative;
-    font-size: 12.5px;
-    color: #0f766e;
+    font-size: 12px;
+    color: #e5b887;
     line-height: 1.4;
     min-width: 0;
     flex: 1;
@@ -142,26 +276,25 @@
   }
   .yun-eq-wrap {
     width: 100%;
-    height: 84px;
-    border-radius: 5px;
-    background: #f1f5f9;
-    border: 1px solid #dbe4ee;
-    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+    height: 24px;
     overflow: hidden;
+    margin-top: 2px;
   }
   .yun-eq-canvas {
     display: block;
     width: 100%;
     height: 100%;
   }
-  .yun-bar-row {
+
+  .yun-seek-row {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 14px;
   }
   .yun-progress {
-    flex: 1;
-    height: 16px;
+    width: 100%;
+    height: 14px;
     display: flex;
     align-items: center;
     cursor: pointer;
@@ -171,100 +304,435 @@
   }
   .yun-progress-track {
     width: 100%;
-    height: 5px;
-    background: #e2e8f0;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.14);
     border-radius: 999px;
     position: relative;
+    transition: height 0.12s ease;
   }
   .yun-progress:hover .yun-progress-track {
-    height: 6px;
+    height: 4px;
   }
   .yun-progress-fill {
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, #0d9488 0%, #38bdf8 100%);
+    background: linear-gradient(90deg, #c99a6b 0%, #f3d5b5 100%);
     border-radius: 999px;
     position: relative;
   }
   .yun-progress-thumb {
     position: absolute;
-    right: -6px;
+    right: -5px;
     top: 50%;
     transform: translateY(-50%);
-    width: 12px;
-    height: 12px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
-    background: #ffffff;
-    border: 2px solid #0d9488;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+    background: #fdf6ec;
+    border: 1.5px solid #16171a;
+    box-shadow: 0 0 8px rgba(243, 213, 181, 0.55);
     transition: transform 0.12s ease;
   }
   .yun-progress:hover .yun-progress-thumb {
-    transform: translateY(-50%) scale(1.18);
+    transform: translateY(-50%) scale(1.22);
   }
-  .yun-time {
-    font-family: Menlo, Consolas, monospace;
-    font-size: 11.5px;
-    color: #64748b;
+  .yun-time-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .yun-time-cur,
+  .yun-time-dur {
+    font-family: Menlo, Consolas, monospace !important;
+    font-size: 10.5px;
+    color: rgba(244, 244, 245, 0.44);
     font-variant-numeric: tabular-nums;
-    flex-shrink: 0;
+    line-height: 1;
   }
+
+  .yun-bar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+  }
+  .yun-transport {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .yun-main-play {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    background: #f5efe6;
+    color: #16171a;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    transition: transform 0.14s ease, background 0.15s ease;
+  }
+  .yun-main-play .fa-play { margin-left: 2px; }
+  .yun-main-play:hover {
+    background: #ffffff;
+    transform: scale(1.06);
+  }
+  .yun-main-play:active {
+    transform: scale(0.96);
+  }
+  .yun-skip-btn,
   .yun-mute-btn {
     border: none;
     background: transparent;
-    color: #64748b;
-    cursor: pointer;
-    padding: 0 3px;
-    font-size: 13px;
-  }
-  .yun-mute-btn:hover { color: #0f766e; }
-  .yun-skip-btn,
-  .yun-list-btn {
-    border: none;
-    background: transparent;
-    color: #64748b;
+    color: rgba(244, 244, 245, 0.62);
     cursor: pointer;
     padding: 0;
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    font-size: 12px;
-    line-height: 22px;
+    font-size: 12.5px;
+    transition: color 0.15s ease, background 0.15s ease;
   }
   .yun-skip-btn:hover,
+  .yun-mute-btn:hover {
+    color: #fdf6ec;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .yun-list-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(244, 244, 245, 0.72);
+    cursor: pointer;
+    padding: 0 9px;
+    height: 24px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  }
   .yun-list-btn:hover,
-  .yun-list-btn.open { color: #0f766e; }
+  .yun-list-btn.open {
+    color: #fdf6ec;
+    background: rgba(229, 184, 135, 0.16);
+    border-color: rgba(229, 184, 135, 0.42);
+  }
+  .yun-list-btn[hidden] {
+    display: none;
+  }
+
+  /* Stage: lyrics / playlist inside dark deck */
+  .yun-stage {
+    height: 196px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(0, 0, 0, 0.16);
+    position: relative;
+  }
+  .yun-stage.is-list .yun-scroll { display: none; }
+  .yun-scroll {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  }
+  .yun-scroll-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    padding: 0 22px;
+  }
+  .yun-scroll-line {
+    text-align: center;
+    padding: 9px 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif !important;
+    font-weight: 400;
+    color: rgba(244, 240, 234, 0.54);
+    font-size: 13.5px;
+    line-height: 1.55;
+    letter-spacing: 0.03em;
+    cursor: pointer;
+    transform-origin: center center;
+    -webkit-font-smoothing: antialiased;
+    transition: color 0.35s ease, transform 0.35s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.35s ease;
+  }
+  .yun-scroll-line:hover {
+    color: rgba(244, 240, 234, 0.78);
+  }
+  .yun-scroll-line .sub {
+    display: block;
+    margin-top: 3px;
+    font-size: 12px;
+    font-weight: 400;
+    color: rgba(244, 240, 234, 0.36);
+  }
+  .yun-scroll-line.is-on {
+    color: rgba(244, 239, 231, 0.84);
+    font-size: 15px;
+    font-weight: 500;
+    text-shadow: none;
+  }
+  .yun-scroll-line.is-on .sub {
+    color: rgba(244, 239, 231, 0.62);
+    font-size: 13px;
+    font-weight: 400;
+  }
   .yun-list {
     list-style: none;
     margin: 0;
-    padding: 4px 0 0;
+    padding: 10px 12px;
     display: none;
+    height: 100%;
+    overflow: auto;
+    box-sizing: border-box;
   }
-  .yun-list.open { display: block; }
-  .yun-list li { margin: 0; padding: 0; }
+  .yun-stage.is-list .yun-list { display: block; }
+  .yun-list li { margin: 0 0 2px; padding: 0; }
   .yun-list button {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 10px;
     width: 100%;
     text-align: left;
     border: none;
+    border-radius: 8px;
     background: transparent;
-    padding: 5px 2px;
+    padding: 8px 10px;
     font-size: 13px;
-    color: #334155;
+    color: rgba(244, 244, 245, 0.72);
     cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .yun-list button:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #faf7f2;
+  }
+  .yun-list button.active {
+    background: rgba(229, 184, 135, 0.13);
+    color: #fdf6ec;
+    font-weight: 600;
+  }
+  .yun-list-idx {
+    font-family: Menlo, Consolas, monospace !important;
+    font-size: 11px;
+    color: rgba(244, 244, 245, 0.34);
+    width: 18px;
+    flex-shrink: 0;
+  }
+  .yun-list button.active .yun-list-idx {
+    color: #e5b887;
+  }
+  .yun-list-name {
+    flex: 1;
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .yun-list button.active { color: #0f766e; font-weight: 700; }
+  .yun-list-lrc {
+    font-family: Menlo, Consolas, monospace !important;
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid rgba(229, 184, 135, 0.32);
+    color: #e5b887;
+    flex-shrink: 0;
+  }
+  .yun-list-dur {
+    font-family: Menlo, Consolas, monospace !important;
+    font-size: 11px;
+    color: rgba(244, 244, 245, 0.36);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  /* Editorial sidebar redesign */
+  .yun-side #sidebar {
+    border-left: 0;
+    border-top: 0;
+    margin-top: 26px;
+    padding: 0 2px;
+  }
+  .yun-side #sidebar .widget {
+    margin-bottom: 26px;
+  }
+  .yun-side #sidebar .widget:has(.widget-title .fa-folder-o):not(:has(ul, a)) {
+    display: none;
+  }
+  .yun-side #sidebar .widget .widget-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #8c8a84;
+    line-height: 1.4;
+    margin: 0 0 12px;
+    border-bottom: none;
+  }
+  .yun-side #sidebar .widget .widget-title .fa {
+    font-size: 11px;
+    opacity: 0.65;
+    margin-right: 4px;
+  }
+  .yun-side #sidebar .search-form input {
+    width: 100%;
+    box-sizing: border-box;
+    background-color: #efede8;
+    background-position: 12px 50%;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 9px 12px 9px 34px;
+    font-size: 13px;
+    color: #27272a;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .yun-side #sidebar .search-form input::placeholder {
+    color: #9b9992;
+  }
+  .yun-side #sidebar .search-form input:focus {
+    outline: none;
+    background-color: #ffffff;
+    border-color: #d6d3cb;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  }
+  .yun-side #sidebar .widget .tagcloud {
+    margin-top: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .yun-side #sidebar .widget .tagcloud a {
+    font-size: 12px !important;
+    line-height: 1.3;
+    padding: 5px 10px;
+    border-radius: 7px;
+    background: #efede8;
+    color: #52525b;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .yun-side #sidebar .widget .tagcloud a:hover {
+    background: #18181b;
+    color: #faf9f6;
+  }
+  .yun-side #sidebar .widget .post-list {
+    margin: 0;
+  }
+  .yun-side #sidebar .widget .post-list li {
+    margin: 0;
+    padding: 7px 0;
+    border-bottom: 1px solid #efede8;
+  }
+  .yun-side #sidebar .widget .post-list li:last-child {
+    border-bottom: none;
+  }
+  .yun-side #sidebar .widget .post-list-link {
+    display: block;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: #3f3f46;
+    transition: color 0.15s ease, transform 0.15s ease;
+  }
+  .yun-side #sidebar .widget .post-list-link:hover {
+    color: #18181b;
+    transform: translateX(3px);
+  }
+  .yun-side #sidebar .widget:has(.fa-external-link) ul {
+    display: none;
+  }
+  .yun-side #sidebar .widget:has(.fa-external-link) > a {
+    display: inline-block;
+    margin: 0 8px 8px 0;
+    font-size: 12.5px;
+    color: #52525b;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid #e7e5df;
+    background: #fff;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+  .yun-side #sidebar .widget:has(.fa-external-link) > a:hover {
+    border-color: #18181b;
+    color: #18181b;
+  }
+
+  /* Right content harmonization */
+  .yun-home #layout {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .yun-home #layout > .pure-u-1.pure-u-md-3-4 {
+    width: 100%;
+  }
+  .yun-home .content_container,
+  .yun-home .post {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+  .yun-home .content_container {
+    padding-top: 0;
+    padding-right: 0;
+  }
+  .yun-home .post {
+    padding: 0 0 28px;
+    margin-bottom: 28px;
+    border-bottom: 1px solid #eceae4;
+  }
+  .yun-home .post:last-child {
+    border-bottom: none;
+  }
+  .yun-home .post .post-title a {
+    color: #18181b;
+  }
+  .yun-home .post .post-title a:hover {
+    color: #52525b;
+  }
+  .yun-home .post .post-content figure.highlight,
+  .yun-home .post .post-content pre {
+    background: #f3f1ec;
+    border-radius: 8px;
+  }
+  .yun-home .readmore a {
+    border-radius: 6px;
+    border-color: #e2dfd8;
+    color: #52525b;
+    background: #fff;
+  }
+  .yun-home .readmore a:hover {
+    border-color: #18181b;
+    color: #18181b;
+    background: #fff;
+  }
+  .body_container > .pure-u-1.pure-u-md-3-4 { width: 100%; }
+
   @media print, screen and (max-width: 48em) {
-    #header { padding-top: 14px; }
-    .yun-player { margin: 0 0 12px; padding: 10px 12px; gap: 10px; }
-    .yun-bar-row { flex-wrap: wrap; row-gap: 4px; }
-    .yun-progress { flex: 1 0 100%; order: -1; }
+    #header {
+      flex-direction: column;
+      align-items: center;
+      padding-top: 14px;
+    }
+    .body_container:has(.yun-home) { padding-left: 18px; padding-right: 18px; }
+    .yun-home { grid-template-columns: 1fr; row-gap: 24px; }
+    .yun-side { position: static; }
+    .yun-stage { height: 180px; }
+    .yun-player { margin: 0; padding: 16px 16px 12px; column-gap: 12px; }
   }
 </style><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">LFN</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div>
-<div class="yun-player" id="yunPlayer">
+<div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="yun-home"><div class="yun-side"><div class="yun-deck"><div class="yun-ambient" id="yunAmbient" aria-hidden="true"></div><div class="yun-player" id="yunPlayer">
   <button type="button" class="yun-disc-btn" id="yunPlayBtn" aria-label="播放或暂停《C'est La Vie》" title="播放 / 暂停">
     <svg class="yun-disc-svg" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true">
       <defs>
@@ -319,6 +787,11 @@
     <span class="yun-play-badge"><i class="fa fa-play" id="yunPlayIcon"></i></span>
   </button>
   <div class="yun-main">
+    <div class="yun-eyebrow">
+      <span class="yun-track-no" id="yunTrackNo">02 / 04</span>
+      <span class="yun-status-dot" aria-hidden="true"></span>
+      <span class="yun-status-text" id="yunStatusText">PAUSED</span>
+    </div>
     <div class="yun-top">
       <span class="yun-title">C'est La Vie</span>
       <span class="yun-lyric" id="yunLyric"><span class="yun-lyric-text" id="yunLyricText"></span><canvas class="yun-lyric-sand" id="yunLyricSand" aria-hidden="true"></canvas></span>
@@ -326,29 +799,40 @@
     <div class="yun-eq-wrap" aria-hidden="true">
       <canvas class="yun-eq-canvas" id="yunEqCanvas"></canvas>
     </div>
-    <div class="yun-bar-row">
-      <button type="button" class="yun-skip-btn" id="yunPrev" title="上一首" aria-label="上一首"><i class="fa fa-step-backward"></i></button>
+  </div>
+    <div class="yun-seek-row">
       <div class="yun-progress" id="yunProg" title="点击或拖动跳转进度">
         <div class="yun-progress-track">
           <div class="yun-progress-fill" id="yunProgFill"><span class="yun-progress-thumb"></span></div>
         </div>
       </div>
-      <button type="button" class="yun-skip-btn" id="yunNext" title="下一首" aria-label="下一首"><i class="fa fa-step-forward"></i></button>
-      <span class="yun-time" id="yunTime">00:00 / 03:37</span>
+      <div class="yun-time-row">
+        <span class="yun-time-cur" id="yunTimeCur">00:00</span>
+        <span class="yun-time-dur" id="yunTimeDur">03:37</span>
+      </div>
+    </div>
+    <div class="yun-bar-row">
       <button type="button" class="yun-mute-btn" id="yunMuteBtn" title="静音 / 取消静音" aria-label="静音切换">
         <i class="fa fa-volume-up" id="yunVolIcon"></i>
       </button>
-      <button type="button" class="yun-list-btn" id="yunListBtn" title="歌单" aria-label="展开或收起歌单" aria-expanded="false"><i class="fa fa-list"></i></button>
+      <div class="yun-transport">
+        <button type="button" class="yun-skip-btn" id="yunPrev" title="上一首" aria-label="上一首"><i class="fa fa-step-backward"></i></button>
+        <button type="button" class="yun-main-play" id="yunMainPlayBtn" title="播放 / 暂停" aria-label="播放或暂停"><i class="fa fa-play" id="yunMainPlayIcon"></i></button>
+        <button type="button" class="yun-skip-btn" id="yunNext" title="下一首" aria-label="下一首"><i class="fa fa-step-forward"></i></button>
+      </div>
+      <button type="button" class="yun-list-btn" id="yunListBtn" title="切换歌单与歌词" aria-label="歌词和歌单切换" aria-expanded="false"><i class="fa fa-list-ul"></i><span id="yunListBtnText">歌单</span></button>
     </div>
-    <ol class="yun-list" id="yunList"></ol>
-  </div>
   <audio id="yunAudio" preload="metadata"></audio>
 </div>
-<div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container">
+<div class="yun-stage" id="yunStage">
+  <div class="yun-scroll" id="yunScroll"><div class="yun-scroll-track" id="yunScrollTrack"></div></div>
+  <ol class="yun-list" id="yunList"></ol>
+</div>
+</div><div id="sidebar" class="hidden_mid_and_down"><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container">
 <div class="post"><h1 class="post-title"><a href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></h1><div class="post-meta">2019-12-12</div><div class="post-content"><h2 id="0x00"><a href="#0x00" class="headerlink" title="0x00"></a>0x00</h2><p>今天看了这篇<a href="https://mp.weixin.qq.com/s/Lsm-BMdKCKNQjRndNCLwLw" target="_blank" rel="noopener">Go 标准库源码学习（一）详解短小精悍的 Once</a> 之后，感觉对Go语言中的<code>atomic</code>理解又进一步，记录一下。</p></div><p class="readmore"><a href="/2019/12/12/go-sync-Once/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></h1><div class="post-meta">2019-12-02</div><div class="post-content"><figure class="highlight plain"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">环境:</span><br><span class="line">OS: Linux</span><br><span class="line">release: Ubuntu 18.04.1</span><br><span class="line">version: generic 5.0.0-36</span><br></pre></td></tr></table></figure></div><p class="readmore"><a href="/2019/12/02/shadowsocks/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><blockquote>
 <p>之前那个博客的md文件在重装系统的时候没有及时备份丢掉了。刚换了个主题，打算重新开始。</p>
 </blockquote>
-<h2 id="0x00-先给结论"><a href="#0x00-先给结论" class="headerlink" title="0x00 先给结论"></a>0x00 先给结论</h2><p>两个进程同时操作同一个本地普通文件，到底会发生什么，完全取决于<strong>怎么打开</strong>和<strong>怎么操作</strong>：各自 <code>open</code> 不带 <code>O_APPEND</code> 会互相覆盖；带 <code>O_APPEND</code> 或 <code>fork</code> 共享句柄则顺序追加；需要“先读后改再写”必须上文件锁（整文件用 <code>flock</code>，字节区间优先用 <code>F_OFD_SETLK</code>）；改配置文件防脏读则直接用 <code>写临时文件 + fsync + rename</code> 原子替换……</p></div><p class="readmore"><a href="/2019/10/22/two-process-one-file/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/hello-world/">Hello World</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><p>Welcome to <a href="https://hexo.io/" target="_blank" rel="noopener">Hexo</a>! This is your very first post. Check <a href="https://hexo.io/docs/" target="_blank" rel="noopener">documentation</a> for more info. If you get any problems when using Hexo, you can find the answer in <a href="https://hexo.io/docs/troubleshooting.html" target="_blank" rel="noopener">troubleshooting</a> or you can ask me on <a href="https://github.com/hexojs/hexo/issues" target="_blank" rel="noopener">GitHub</a>.</p></div><p class="readmore"><a href="/2019/10/22/hello-world/">Read More</a></p></div></div></div><div class="pure-u-1-4 hidden_mid_and_down"><div id="sidebar"><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script><script>
+<h2 id="0x00-先给结论"><a href="#0x00-先给结论" class="headerlink" title="0x00 先给结论"></a>0x00 先给结论</h2><p>两个进程同时操作同一个本地普通文件，到底会发生什么，完全取决于<strong>怎么打开</strong>和<strong>怎么操作</strong>：各自 <code>open</code> 不带 <code>O_APPEND</code> 会互相覆盖；带 <code>O_APPEND</code> 或 <code>fork</code> 共享句柄则顺序追加；需要“先读后改再写”必须上文件锁（整文件用 <code>flock</code>，字节区间优先用 <code>F_OFD_SETLK</code>）；改配置文件防脏读则直接用 <code>写临时文件 + fsync + rename</code> 原子替换……</p></div><p class="readmore"><a href="/2019/10/22/two-process-one-file/">Read More</a></p></div><div class="post"><h1 class="post-title"><a href="/2019/10/22/hello-world/">Hello World</a></h1><div class="post-meta">2019-10-22</div><div class="post-content"><p>Welcome to <a href="https://hexo.io/" target="_blank" rel="noopener">Hexo</a>! This is your very first post. Check <a href="https://hexo.io/docs/" target="_blank" rel="noopener">documentation</a> for more info. If you get any problems when using Hexo, you can find the answer in <a href="https://hexo.io/docs/troubleshooting.html" target="_blank" rel="noopener">troubleshooting</a> or you can ask me on <a href="https://github.com/hexojs/hexo/issues" target="_blank" rel="noopener">GitHub</a>.</p></div><p class="readmore"><a href="/2019/10/22/hello-world/">Read More</a></p></div></div></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script><script>
 (function() {
   var playlist = [];
   var current = 0;
@@ -357,8 +841,19 @@
   var player = document.getElementById("yunPlayer");
   var playBtn = document.getElementById("yunPlayBtn");
   var playIcon = document.getElementById("yunPlayIcon");
+  var mainPlayBtn = document.getElementById("yunMainPlayBtn");
+  var mainPlayIcon = document.getElementById("yunMainPlayIcon");
+  var statusText = document.getElementById("yunStatusText");
+  var trackNoEl = document.getElementById("yunTrackNo");
+  var ambientEl = document.getElementById("yunAmbient");
   var lyricEl = document.getElementById("yunLyric");
   var lyricText = document.getElementById("yunLyricText");
+  var scrollEl = document.getElementById("yunScroll");
+  var scrollTrack = document.getElementById("yunScrollTrack");
+  var stageEl = document.getElementById("yunStage");
+  var lyricRows = [];
+  var lyricIdx = -1;
+  var showList = true;
   var sandCanvas = document.getElementById("yunLyricSand");
   var sandCtx = sandCanvas.getContext("2d");
   var sandParts = [];
@@ -368,13 +863,15 @@
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var prog = document.getElementById("yunProg");
   var progFill = document.getElementById("yunProgFill");
-  var timeEl = document.getElementById("yunTime");
+  var timeCurEl = document.getElementById("yunTimeCur");
+  var timeDurEl = document.getElementById("yunTimeDur");
   var muteBtn = document.getElementById("yunMuteBtn");
   var volIcon = document.getElementById("yunVolIcon");
   var titleEl = document.querySelector(".yun-title");
   var prevBtn = document.getElementById("yunPrev");
   var nextBtn = document.getElementById("yunNext");
   var listBtn = document.getElementById("yunListBtn");
+  var listBtnText = document.getElementById("yunListBtnText");
   var listEl = document.getElementById("yunList");
 
   function fmt(sec) {
@@ -384,25 +881,35 @@
     return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
   }
 
-  function syncPlayState() {
-    var playing = !audio.paused;
-    player.classList.toggle("playing", playing);
-    playIcon.className = playing ? "fa fa-pause" : "fa fa-play";
+  function setTimeDisplay(ct, dur) {
+    if (timeCurEl) timeCurEl.textContent = fmt(ct);
+    if (timeDurEl) timeDurEl.textContent = fmt(dur);
   }
 
-  playBtn.addEventListener("click", function() {
+  function togglePlay() {
     if (audio.paused) {
       audio.play().catch(function(){});
     } else {
       audio.pause();
     }
-  });
+  }
+
+  function syncPlayState() {
+    var playing = !audio.paused;
+    player.classList.toggle("playing", playing);
+    playIcon.className = playing ? "fa fa-pause" : "fa fa-play";
+    if (mainPlayIcon) mainPlayIcon.className = playing ? "fa fa-pause" : "fa fa-play";
+    if (statusText) statusText.textContent = playing ? "NOW PLAYING" : "PAUSED";
+  }
+
+  playBtn.addEventListener("click", togglePlay);
+  if (mainPlayBtn) mainPlayBtn.addEventListener("click", togglePlay);
 
   audio.addEventListener("play", syncPlayState);
   audio.addEventListener("pause", syncPlayState);
 
   audio.addEventListener("loadedmetadata", function() {
-    timeEl.textContent = fmt(audio.currentTime) + " / " + fmt(audio.duration);
+    setTimeDisplay(audio.currentTime, audio.duration);
   });
 
   var isDragging = false;
@@ -567,7 +1074,65 @@
     sandRaf = requestAnimationFrame(tickOut);
   }
 
+  function buildLyricScroll() {
+    lyricRows = [];
+    lyricIdx = -1;
+    scrollTrack.textContent = "";
+    scrollTrack.style.transition = "none";
+    scrollTrack.style.transform = "none";
+    for (var i = 0; i < LRC.length; i++) {
+      var text = LRC[i][1] || "";
+      var sub = LRC[i][2] || "";
+      if (!text && !sub) continue;
+      if (lyricRows.length && lyricRows[lyricRows.length - 1].text === text && lyricRows[lyricRows.length - 1].sub === sub) continue;
+      lyricRows.push({ t: LRC[i][0], text: text, sub: sub });
+    }
+    if (!lyricRows.length) return;
+    lyricRows.forEach(function(row) {
+      var el = document.createElement("div");
+      el.className = "yun-scroll-line";
+      var main = document.createElement("span");
+      main.textContent = row.text;
+      el.appendChild(main);
+      if (row.sub) {
+        var subEl = document.createElement("span");
+        subEl.className = "sub";
+        subEl.textContent = row.sub;
+        el.appendChild(subEl);
+      }
+      el.addEventListener("click", function() {
+        if (audio.readyState >= 1) {
+          audio.currentTime = row.t;
+          if (audio.paused) audio.play().catch(function(){});
+        }
+      });
+      scrollTrack.appendChild(el);
+    });
+  }
+
+  function placeLyric(ct, smooth) {
+    if (!lyricRows.length) return;
+    var idx = 0;
+    for (var i = 0; i < lyricRows.length; i++) {
+      if (ct + 0.05 >= lyricRows[i].t) idx = i;
+      else break;
+    }
+    var kids = scrollTrack.children;
+    for (var j = 0; j < kids.length; j++) {
+      var dist = Math.abs(j - idx);
+      kids[j].classList.toggle("is-on", j === idx);
+      kids[j].style.opacity = String(dist === 0 ? 1 : Math.max(0.32, 0.82 - dist * 0.16));
+    }
+    if (idx === lyricIdx && smooth) return;
+    lyricIdx = idx;
+    var line = kids[idx];
+    var y = line.offsetTop + line.offsetHeight / 2;
+    scrollTrack.style.transition = smooth ? "transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)" : "none";
+    scrollTrack.style.transform = "translateY(" + (scrollEl.clientHeight / 2 - y) + "px)";
+  }
+
   function updateLyricForTime(ct, animate) {
+    placeLyric(ct, !!animate && !isDragging);
     var line = LRC[0][1];
     for (var i = 0; i < LRC.length; i++) {
       if (ct >= LRC[i][0]) line = LRC[i][1];
@@ -588,7 +1153,7 @@
     var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : FALLBACK_DUR;
     var ct = audio.currentTime || 0;
     progFill.style.width = Math.min(100, (ct / dur) * 100).toFixed(2) + "%";
-    timeEl.textContent = fmt(ct) + " / " + fmt(dur);
+    setTimeDisplay(ct, dur);
     updateLyricForTime(ct, true);
   }
 
@@ -601,7 +1166,7 @@
     var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : FALLBACK_DUR;
     var targetSec = ratio * dur;
     progFill.style.width = (ratio * 100).toFixed(2) + "%";
-    timeEl.textContent = fmt(targetSec) + " / " + fmt(dur);
+    setTimeDisplay(targetSec, dur);
     updateLyricForTime(targetSec);
     if (commit) {
       if (audio.readyState >= 1) {
@@ -658,13 +1223,38 @@
     }
   }
 
+  function hasTrackLyrics(track) {
+    if (!track || !track.lrc) return false;
+    for (var i = 0; i < track.lrc.length; i++) {
+      if (track.lrc[i][1] || track.lrc[i][2]) return true;
+    }
+    return false;
+  }
+
   function renderList() {
     listEl.textContent = "";
     playlist.forEach(function(track, i) {
       var li = document.createElement("li");
       var btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = track.title;
+      var idxSpan = document.createElement("span");
+      idxSpan.className = "yun-list-idx";
+      idxSpan.textContent = (i + 1 < 10 ? "0" : "") + (i + 1);
+      var nameSpan = document.createElement("span");
+      nameSpan.className = "yun-list-name";
+      nameSpan.textContent = track.title;
+      btn.appendChild(idxSpan);
+      btn.appendChild(nameSpan);
+      if (hasTrackLyrics(track)) {
+        var lrcSpan = document.createElement("span");
+        lrcSpan.className = "yun-list-lrc";
+        lrcSpan.textContent = "LRC";
+        btn.appendChild(lrcSpan);
+      }
+      var durSpan = document.createElement("span");
+      durSpan.className = "yun-list-dur";
+      durSpan.textContent = fmt(track.duration || 0);
+      btn.appendChild(durSpan);
       btn.addEventListener("click", function() { loadTrack(i, true); });
       li.appendChild(btn);
       listEl.appendChild(li);
@@ -675,6 +1265,9 @@
   var coverEl = document.getElementById("yunCover");
 
   function applyCover(src) {
+    if (ambientEl) {
+      ambientEl.style.backgroundImage = src ? "url(" + JSON.stringify(src) + ")" : "none";
+    }
     if (!coverEl) return;
     if (!src) {
       coverEl.style.display = "none";
@@ -699,26 +1292,43 @@
     current = (index + playlist.length) % playlist.length;
     var track = playlist[current];
     LRC = (track.lrc && track.lrc.length) ? track.lrc : [[0, ""]];
+    buildLyricScroll();
+    showList = lyricRows.length === 0;
+    syncStage();
     FALLBACK_DUR = track.duration || 0;
     isDragging = false;
     titleEl.textContent = track.title;
+    if (trackNoEl) {
+      var curStr = (current + 1 < 10 ? "0" : "") + (current + 1);
+      var totStr = (playlist.length < 10 ? "0" : "") + playlist.length;
+      trackNoEl.textContent = curStr + " / " + totStr;
+    }
     applyCover(track.cover);
     playBtn.setAttribute("aria-label", "播放或暂停《" + track.title + "》");
     markActive();
     setMediaSession(track);
     progFill.style.width = "0%";
     updateLyricForTime(0);
-    timeEl.textContent = fmt(0) + " / " + fmt(FALLBACK_DUR);
+    setTimeDisplay(0, FALLBACK_DUR);
     audio.src = track.src;
     if (autoplay) audio.play().catch(function(){});
   }
 
   prevBtn.addEventListener("click", function() { loadTrack(current - 1, true); });
   nextBtn.addEventListener("click", function() { loadTrack(current + 1, true); });
+  function syncStage() {
+    var hasLyric = lyricRows.length > 0;
+    stageEl.classList.toggle("is-list", !hasLyric || showList);
+    listBtn.hidden = !hasLyric;
+    listBtn.classList.toggle("open", hasLyric && showList);
+    listBtn.setAttribute("aria-expanded", hasLyric && showList ? "true" : "false");
+    if (listBtnText) listBtnText.textContent = showList ? "歌词" : "歌单";
+  }
+
   listBtn.addEventListener("click", function() {
-    var open = listEl.classList.toggle("open");
-    listBtn.classList.toggle("open", open);
-    listBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!lyricRows.length) return;
+    showList = !showList;
+    syncStage();
   });
   audio.addEventListener("ended", function() { loadTrack(current + 1, true); });
 
@@ -755,9 +1365,9 @@
   var rafId = 0;
   var peaks = [];
   var peakHolds = [];
-  var SEGMENTS = 7;
-  var SEG_COLORS = ["#0d9488", "#0d9488", "#14b8a6", "#10b981", "#22c55e", "#f59e0b", "#ef4444"];
-  var PEAK_COLORS = ["#0f766e", "#0f766e", "#0d9488", "#059669", "#16a34a", "#d97706", "#dc2626"];
+  var SEGMENTS = 5;
+  var SEG_COLORS = ["rgba(229,184,135,0.28)", "rgba(229,184,135,0.45)", "rgba(229,184,135,0.68)", "#e5b887", "#fdf0de"];
+  var PEAK_COLORS = ["rgba(229,184,135,0.45)", "rgba(229,184,135,0.62)", "#e5b887", "#f3d5b5", "#fdf6ec"];
 
   function ensureAudioAnalyser() {
     if (audioCtx) {
@@ -816,7 +1426,7 @@
   function drawEqualizer(active) {
     var dpr = window.devicePixelRatio || 1;
     var cssW = eqCanvas.clientWidth || 300;
-    var cssH = eqCanvas.clientHeight || 84;
+    var cssH = eqCanvas.clientHeight || 36;
     var targetW = Math.round(cssW * dpr);
     var targetH = Math.round(cssH * dpr);
     if (eqCanvas.width !== targetW || eqCanvas.height !== targetH) {
@@ -829,7 +1439,7 @@
     var padX = 6;
     var segGap = 2;
     var segH = Math.max(3, Math.floor((cssH - 8 - (SEGMENTS - 1) * segGap) / SEGMENTS));
-    var colW = segH;
+    var colW = 4;
     var colGap = 3;
     var pitch = colW + colGap;
     var numCols = Math.max(8, Math.floor((cssW - padX * 2 + colGap) / pitch));
@@ -871,14 +1481,11 @@
         anyFalling = true;
       }
 
-      // 1. Unlit ghost VFD/LED matrix segments
-      eqCtx.fillStyle = "rgba(15, 23, 42, 0.065)";
-      for (var s = 0; s < SEGMENTS; s++) {
-        var sy = baseY - s * (segH + segGap);
-        eqCtx.fillRect(x, sy, colW, segH);
+      // Subtle resting baseline when paused, warm amber LED segments when active
+      if (lit === 0 && peaks[i] <= 0.05) {
+        eqCtx.fillStyle = "rgba(255,255,255,0.1)";
+        eqCtx.fillRect(x, baseY + segH - 2, colW, 2);
       }
-
-      // 2. Lit active frequency segments
       for (var s2 = 0; s2 < lit; s2++) {
         var sy2 = baseY - s2 * (segH + segGap);
         eqCtx.fillStyle = SEG_COLORS[s2];
