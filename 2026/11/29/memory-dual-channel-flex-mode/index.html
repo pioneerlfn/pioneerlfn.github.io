@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="从 16G+32G 混插说起：用 CPU 通道与 MMU 地址空间视角，配合原生 SVG 交互动画图解，彻底看懂内存双通道、Flex 模式、JEDEC、XMP 与 Rank。">
+  <meta name="description" content="攒机与扩容时 4 槽主板内存条怎么插？先给双通道与混插扩容的正确插法，再用 CPU 通道、MMU 地址空间与原生 SVG 交互图解彻底讲透双通道、Flex 模式、JEDEC、XMP 与 Rank。">
   <title>彻底看懂内存双通道：CPU 通道、MMU 视角与交互图解 | LFN</title>
   <link rel="icon" href="/favicon.ico">
   <script>
@@ -223,48 +223,76 @@
       max-width: 720px;
     }
 
-    /* Two-column Key Premises (TL;DR) */
-    .premises-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-    }
-    .premise-card {
+    /* Hero Top-Down Motherboard Quick Guide */
+    .hero-board {
+      max-width: 780px;
+      margin: 0 0 24px;
+      padding: 16px 18px 14px;
+      border-radius: var(--radius-md);
       background: var(--bg-elevated);
       border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 20px 22px;
       box-shadow: var(--shadow-sm);
-      position: relative;
-      overflow: hidden;
     }
-    .premise-card::before {
-      content: "";
-      position: absolute;
-      left: 0;
-      top: 0;
-      bottom: 0;
-      width: 4px;
+    .hero-board svg {
+      display: block;
+      width: 100%;
+      height: auto;
     }
-    .premise-card.a::before { background: var(--ch-a); }
-    .premise-card.b::before { background: var(--ch-b); }
-    .premise-kicker {
-      font-size: 12px;
+
+    /* Key Premises & Editorial Numbered Lists (No Card Clutter) */
+    .premises-list,
+    .notes-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-width: 780px;
+      border-top: 1px solid var(--border);
+    }
+    .premise-item,
+    .note-item {
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr);
+      column-gap: 14px;
+      padding: 16px 0;
+      border-bottom: 1px solid var(--border);
+      align-items: baseline;
+    }
+    .premise-num,
+    .note-num {
+      font-family: var(--font-mono);
+      font-size: 13px;
       font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      margin-bottom: 6px;
+      color: var(--ink-muted);
+      letter-spacing: 0.04em;
     }
-    .premise-card.a .premise-kicker { color: var(--ch-a); }
-    .premise-card.b .premise-kicker { color: var(--ch-b); }
-    .premise-title {
-      font-size: 18px;
+    .premise-item.a .premise-num { color: var(--ch-a); }
+    .premise-item.b .premise-num { color: var(--ch-b); }
+    .premise-body,
+    .note-body {
+      min-width: 0;
+    }
+    .premise-title,
+    .note-title {
+      font-size: 16px;
       font-weight: 700;
-      margin: 0 0 6px;
+      line-height: 1.45;
+      margin: 0 0 4px;
+      color: var(--ink);
     }
-    .premise-desc {
+    .premise-tag,
+    .note-tag {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      margin-left: 8px;
+    }
+    .premise-item.a .premise-tag { color: var(--ch-a); }
+    .premise-item.b .premise-tag { color: var(--ch-b); }
+    .premise-desc,
+    .note-desc {
       margin: 0;
       font-size: 14.5px;
+      line-height: 1.7;
       color: var(--ink-secondary);
     }
 
@@ -676,31 +704,100 @@
       <div class="hero-meta">硬件图解 · 2026-11-29 · 约 4 分钟</div>
       <h1>彻底看懂内存双通道</h1>
       <p class="hero-lead">
-        从 <code>16G + 32G</code> 混插说起：为什么一根 32G 内存会被"劈成两半"？忘掉插槽编号，先钉死下面两个前提，后面所有概念一眼就能看透。
+        攒机或给旧主机扩容时，打开机箱看到 CPU 旁边的 4 根内存槽，最常见的问题就两个：<strong>两根条子该插哪两个槽？</strong>已有 <code>2×16G</code> 想扩到 64G，该补 <code>2×16G</code> 还是单根 <code>32G</code>？先看俯视图记住正确插法，下面再从 CPU 通道和 MMU 地址视角把原理拆透。
       </p>
 
-      <div class="premises-grid">
-        <div class="premise-card a">
-          <div class="premise-kicker">前提 01 · 通道 ≠ 插槽</div>
-          <h2 class="premise-title">所谓"双通道"，是 CPU 引出的 2 条独立数据总线</h2>
-          <p class="premise-desc">主板 4 个槽只是 <strong>槽 1+2 共用通道 A</strong>、<strong>槽 3+4 共用通道 B</strong>。两条总线同时干活就是 128-bit 双通道，哪怕空着 2 个槽也照样满血。</p>
-        </div>
-        <div class="premise-card b">
-          <div class="premise-kicker">前提 02 · 前后 ≠ 插槽顺序</div>
-          <h2 class="premise-title">"前 32G / 后 16G"指的是 CPU MMU 看到的物理地址段</h2>
-          <p class="premise-desc">对 OS 而言内存是一段连续地址（<code>0 ~ 48G</code>）。<strong>低地址 0~32G</strong> 被内存控制器交织发往 A/B 两路，<strong>高地址 32~48G</strong> 落到多出来的那一路。</p>
-        </div>
+      <div class="hero-board">
+        <svg viewBox="0 0 740 232" role="img" aria-label="主板俯视示意图：CPU 引出通道 A 和通道 B 两条独立总线，分别连接第 1、2 槽和第 3、4 槽，两根内存优先插第 2 和第 4 槽">
+          <!-- Direction Guide -->
+          <text x="208" y="18" font-size="11.5" font-weight="700" fill="var(--ink-muted)">← 靠近 CPU 方向，从左往右数第 1 · 2 · 3 · 4 槽（主板丝印通常为 A1 / A2 / B1 / B2）→</text>
+
+          <!-- CPU Socket -->
+          <rect x="16" y="32" width="144" height="118" rx="12" fill="var(--svg-panel)" stroke="var(--border-strong)" stroke-width="1.5"/>
+          <rect x="30" y="44" width="116" height="44" rx="8" fill="var(--svg-card)" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
+          <text x="88" y="64" text-anchor="middle" font-size="15" font-weight="800" fill="var(--ink)">CPU</text>
+          <text x="88" y="80" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">散热器所在位置</text>
+
+          <!-- Two Channel Ports inside CPU -->
+          <rect x="30" y="96" width="54" height="22" rx="5" fill="var(--ch-a-soft)" stroke="var(--ch-a-border)"/>
+          <text x="57" y="110.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ch-a)">通道 A</text>
+          <rect x="92" y="96" width="54" height="22" rx="5" fill="var(--ch-b-soft)" stroke="var(--ch-b-border)"/>
+          <text x="119" y="110.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ch-b)">通道 B</text>
+          <text x="88" y="138" text-anchor="middle" font-size="10" fill="var(--ink-muted)">2 条独立 64-bit 总线</text>
+
+          <!-- Slot 1 (A1 - Empty) -->
+          <rect x="208" y="32" width="114" height="118" rx="10" fill="var(--slot-empty-bg)" stroke="var(--slot-empty-stroke)" stroke-width="1.4" stroke-dasharray="5 4"/>
+          <text x="265" y="56" text-anchor="middle" font-size="12" font-weight="700" fill="var(--slot-empty-text)">第 1 槽 (A1)</text>
+          <text x="265" y="96" text-anchor="middle" font-size="13" font-weight="700" fill="var(--slot-empty-text)">空着</text>
+          <text x="265" y="132" text-anchor="middle" font-size="10.5" fill="var(--slot-empty-text)">挂在通道 A</text>
+
+          <!-- Slot 2 (A2 - Priority) -->
+          <rect x="338" y="32" width="114" height="118" rx="10" fill="var(--ch-a-soft)" stroke="var(--ch-a)" stroke-width="2.2"/>
+          <rect x="338" y="32" width="114" height="26" rx="8" fill="var(--ch-a)"/>
+          <text x="395" y="49" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">第 2 槽 (A2)</text>
+          <text x="395" y="90" text-anchor="middle" font-size="15" font-weight="800" fill="var(--ch-a)">★ 插第 1 根</text>
+          <text x="395" y="112" text-anchor="middle" font-size="11" fill="var(--ink-secondary)">两根优先插这里</text>
+          <text x="395" y="134" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ch-a)">通道 A 优先槽</text>
+
+          <!-- Slot 3 (B1 - Empty) -->
+          <rect x="468" y="32" width="114" height="118" rx="10" fill="var(--slot-empty-bg)" stroke="var(--slot-empty-stroke)" stroke-width="1.4" stroke-dasharray="5 4"/>
+          <text x="525" y="56" text-anchor="middle" font-size="12" font-weight="700" fill="var(--slot-empty-text)">第 3 槽 (B1)</text>
+          <text x="525" y="96" text-anchor="middle" font-size="13" font-weight="700" fill="var(--slot-empty-text)">空着</text>
+          <text x="525" y="132" text-anchor="middle" font-size="10.5" fill="var(--slot-empty-text)">挂在通道 B</text>
+
+          <!-- Slot 4 (B2 - Priority) -->
+          <rect x="598" y="32" width="114" height="118" rx="10" fill="var(--ch-b-soft)" stroke="var(--ch-b)" stroke-width="2.2"/>
+          <rect x="598" y="32" width="114" height="26" rx="8" fill="var(--ch-b)"/>
+          <text x="655" y="49" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">第 4 槽 (B2)</text>
+          <text x="655" y="90" text-anchor="middle" font-size="15" font-weight="800" fill="var(--ch-b)">★ 插第 2 根</text>
+          <text x="655" y="112" text-anchor="middle" font-size="11" fill="var(--ink-secondary)">最外侧，信号最稳</text>
+          <text x="655" y="134" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ch-b)">通道 B 优先槽</text>
+
+          <!-- Motherboard Bus Trace A (CPU Port A -> Slot 1 & Slot 2) -->
+          <path d="M 57 118 L 57 174 L 395 174 L 395 150" fill="none" stroke="var(--ch-a)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 265 174 L 265 150" fill="none" stroke="var(--ch-a)" stroke-width="2.4" stroke-dasharray="4 3"/>
+          <circle cx="265" cy="174" r="3.5" fill="var(--ch-a)"/>
+          <circle cx="395" cy="174" r="3.5" fill="var(--ch-a)"/>
+          <text x="236" y="191" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ch-a)">通道 A 主板走线（连第 1、2 槽）</text>
+
+          <!-- Motherboard Bus Trace B (CPU Port B -> Slot 3 & Slot 4) -->
+          <path d="M 119 118 L 119 204 L 655 204 L 655 150" fill="none" stroke="var(--ch-b)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 525 204 L 525 150" fill="none" stroke="var(--ch-b)" stroke-width="2.4" stroke-dasharray="4 3"/>
+          <circle cx="525" cy="204" r="3.5" fill="var(--ch-b)"/>
+          <circle cx="655" cy="204" r="3.5" fill="var(--ch-b)"/>
+          <text x="490" y="222" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ch-b)">通道 B 主板走线（连第 3、4 槽）</text>
+        </svg>
       </div>
+
+      <ol class="premises-list">
+        <li class="premise-item a">
+          <span class="premise-num">01</span>
+          <div class="premise-body">
+            <h2 class="premise-title">从靠近 CPU 那侧往外数，两根优先插第 2 和第 4 槽（A2 / B2）<span class="premise-tag">正确插法</span></h2>
+            <p class="premise-desc">主板 4 个槽本质是 <strong>第 1、2 槽共用通道 A</strong>，<strong>第 3、4 槽共用通道 B</strong>。两根条子隔槽插在 <code>A2 + B2</code> 信号最干净；扩容时哪怕非对称（如第 1、2 槽插 <code>16+16G</code>，第 4 槽插 <code>32G</code>），只要 A/B 两路总容量相等，照样全段跑满 128-bit 双通道。</p>
+          </div>
+        </li>
+        <li class="premise-item b">
+          <span class="premise-num">02</span>
+          <div class="premise-body">
+            <h2 class="premise-title">容量不对称也能跑（Flex 模式），混插优先看齐最低频率<span class="premise-tag">扩容原则</span></h2>
+            <p class="premise-desc">只插 <code>16G + 32G</code> 时，CPU 会把低地址 <code>0~32G</code> 交织跑双通道，超出 32G 的部分再退回单通道，日常负载几乎无感；真正需要注意的是频率木桶效应——不同颗粒混插时稳妥起见跑 JEDEC 默频，不要强开 XMP。</p>
+          </div>
+        </li>
+      </ol>
     </section>
 
     <!-- Section 01 -->
     <section class="section" id="sec-channel">
       <div class="section-head">
         <span class="section-num">01</span>
-        <h2>4 个插槽，为什么只有 2 个通道？</h2>
+        <h2>到底什么是“内存通道”？为什么 4 个槽只有 2 个通道？</h2>
       </div>
       <p class="section-lead">
-        消费级 CPU（如 Intel i5-14600KF）内部只有 <strong>2 个 64-bit 内存通道</strong>。主板做成 4 个槽，只是允许每条通道最多挂 2 根条子来凑容量。
+        所谓<strong>内存通道（Memory Channel）</strong>，在硬件上是指 CPU 集成内存控制器（IMC）向外引出的一套<strong>独立的物理总线与控制端口</strong>，包含 1 组 <strong>64-bit 数据线（DQ）</strong>、独立的地址/命令线以及对应的调度队列。在单通道下，CPU 发出的所有内存读写请求都只能经由这一组 64-bit 数据线排队传输，每次数据传输节拍（transfer）最多在 CPU 与内存条之间搬运 <strong>8 字节</strong>（填满一条 64 字节的 CPU Cache Line 需要连续 8 拍，即 BL8 突发传输）。
+      </p>
+      <p class="section-lead">
+        而<strong>双通道</strong>的本质，是消费级 CPU（如 Intel i5-14600KF）内部造了 <strong>2 套完全独立的通道控制器（通道 A 与通道 B）</strong>：只要两条通道上都插有内存，IMC 就能把内存读写请求交织分发到两条通道，让两组 64-bit 数据线在同一节拍<strong>并行传输</strong>——合计有效位宽 <strong>128-bit</strong>（每拍 16 字节），理论峰值带宽直接翻倍。主板之所以做成 4 个插槽，只是在 A、B 这两条物理总线上各自分叉出 2 个 DIMM 接口来扩展容量，并不会增加通道数量。
       </p>
 
       <div class="figure-card">
@@ -923,23 +1020,29 @@
         <strong>对于 95% 的日常与服务器负载，是的！</strong>比如 <code>16 + 16</code>（通道 A = 32G）配一根 <code>32G</code>（通道 B = 32G），就是满血 64G 全双通道。只需要注意下面 3 个工程边界：
       </p>
 
-      <div class="cards-3">
-        <div class="info-card">
-          <span class="info-card-tag">边界 01 · 木桶效应</span>
-          <h3>频率与时序全员看齐最慢那根</h3>
-          <p>3200 MT/s 混插 2667 MT/s，最终全员降频跑 2667。不同颗粒混插时 XMP 也大概率开不了，稳妥起见直接跑 JEDEC 默频。</p>
-        </div>
-        <div class="info-card">
-          <span class="info-card-tag">边界 02 · 主板走线</span>
-          <h3>单根优先插槽 2 / 槽 4</h3>
-          <p>主流 Daisy-Chain 走线要求每条通道优先插最外侧槽（<code>A2 / B2</code>）以减少信号反射。所以 <code>16+16+32</code> 时，32G 应插 <strong>槽 4 (B2)</strong>。</p>
-        </div>
-        <div class="info-card">
-          <span class="info-card-tag">边界 03 · IMC 负载</span>
-          <h3>4 根满插比 2 根更难拉高频</h3>
-          <p>高频超频（如 DDR4 3600+）时 2 根比 4 根更稳；但如果你跑 2667 / 3200 默频做开发机或 KVM 宿主机，3 根或 4 根完全没问题。</p>
-        </div>
-      </div>
+      <ol class="notes-list">
+        <li class="note-item">
+          <span class="note-num">01</span>
+          <div class="note-body">
+            <h3 class="note-title">频率与时序全员看齐最慢那根<span class="note-tag">木桶效应</span></h3>
+            <p class="note-desc">3200 MT/s 混插 2667 MT/s，最终全员降频跑 2667。不同颗粒混插时 XMP 也大概率开不了，稳妥起见直接跑 JEDEC 默频。</p>
+          </div>
+        </li>
+        <li class="note-item">
+          <span class="note-num">02</span>
+          <div class="note-body">
+            <h3 class="note-title">单根优先插槽 2 / 槽 4<span class="note-tag">主板走线</span></h3>
+            <p class="note-desc">主流 Daisy-Chain 走线要求每条通道优先插最外侧槽（<code>A2 / B2</code>）以减少信号反射。所以 <code>16+16+32</code> 时，32G 应插 <strong>槽 4 (B2)</strong>。</p>
+          </div>
+        </li>
+        <li class="note-item">
+          <span class="note-num">03</span>
+          <div class="note-body">
+            <h3 class="note-title">4 根满插比 2 根更难拉高频<span class="note-tag">IMC 负载</span></h3>
+            <p class="note-desc">高频超频（如 DDR4 3600+）时 2 根比 4 根更稳；但如果你跑 2667 / 3200 默频做开发机或 KVM 宿主机，3 根或 4 根完全没问题。</p>
+          </div>
+        </li>
+      </ol>
     </section>
 
     <!-- Section 05: JEDEC / XMP / Rank -->
