@@ -1,504 +1,1447 @@
-<!DOCTYPE html><html lang="zh-CN"><head><meta http-equiv="content-type" content="text/html; charset=utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" name="viewport"><meta content="yes" name="apple-mobile-web-app-capable"><meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"><meta content="telephone=no" name="format-detection"><meta name="description" content="从 16G+32G 混插升级说起，先讲清通道的物理定义与 CPU 地址映射视角，再用交互式动态图看懂双通道、Flex Mode、JEDEC/XMP 与 Rank。"><title>内存双通道到底是什么？从 16G+32G 混插说起 | LFN</title><link rel="stylesheet" type="text/css" href="/css/style.css?v=0.0.0"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/normalize/8.0.1/normalize.min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/pure-min.css"><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/pure/1.0.0/grids-responsive-min.css"><link rel="stylesheet" href="//lib.baomitu.com/font-awesome/4.7.0/css/font-awesome.min.css"><style>
-  html { scroll-behavior: smooth; }
-  .post .post-content { text-align: left; }
-  .post .post-content p code,
-  .post .post-content ul code,
-  .post .post-content ol code,
-  .post .post-content td code {
-    display: inline;
-    margin: 0 3px;
-    padding: 2px 5px;
-    border-radius: 3px;
-    background: #f3f4f6;
-    word-break: break-word;
-  }
-  .post .post-content table {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 16px 0;
-    font-size: 14px;
-  }
-  .post .post-content th,
-  .post .post-content td {
-    border: 1px solid #e5e7eb;
-    padding: 8px 10px;
-    text-align: left;
-  }
-  .post .post-content th {
-    background: #f8fafc;
-    font-weight: 600;
-  }
-  #sidebar { position: sticky; top: 20px; }
-  .toc-widget-list { list-style: none; padding: 0; margin: 10px 0 0; }
-  .toc-widget-list li { margin: 0 !important; line-height: 1.45 !important; }
-  .toc-widget-list a {
-    display: block;
-    padding: 5px 8px 5px 11px;
-    font-size: 13px;
-    color: #6E7173;
-    border-left: 2px solid #eee;
-    transition: all 0.15s ease;
-    text-decoration: none;
-  }
-  .toc-widget-list a:hover {
-    color: #01579f;
-    border-left-color: #90caf9;
-    background: #f8fafc;
-  }
-  .toc-widget-list a.active {
-    color: #01579f;
-    font-weight: 600;
-    border-left-color: #01579f;
-    background: #f0f7ff;
-  }
-  .mobile-toc {
-    display: none;
-    margin: 14px 0 20px;
-    padding: 10px 14px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 7px;
-    font-size: 13.5px;
-  }
-  .mobile-toc summary {
-    font-weight: 600;
-    color: #334155;
-    cursor: pointer;
-    outline: none;
-  }
-  .mobile-toc ol {
-    list-style: none;
-    padding-left: 4px;
-    margin: 8px 0 2px;
-  }
-  .mobile-toc li { margin: 5px 0; line-height: 1.45; }
-  .mobile-toc a { color: #01579f; text-decoration: none; }
-  .mobile-toc a:hover { text-decoration: underline; }
-  @media print, screen and (max-width: 48em) {
-    .mobile-toc { display: block; }
-  }
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="从 16G+32G 混插说起：用 CPU 通道与 MMU 地址空间视角，配合原生 SVG 交互动画图解，彻底看懂内存双通道、Flex 模式、JEDEC、XMP 与 Rank。">
+  <title>彻底看懂内存双通道：CPU 通道、MMU 视角与交互图解 | LFN</title>
+  <link rel="icon" href="/favicon.ico">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('lfn-theme');
+        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #fafaf9;
+      --bg-elevated: #ffffff;
+      --bg-subtle: #f4f4f5;
+      --bg-code: #18181b;
+      --ink: #18181b;
+      --ink-secondary: #3f3f46;
+      --ink-muted: #71717a;
+      --border: rgba(24, 24, 27, 0.09);
+      --border-strong: rgba(24, 24, 27, 0.16);
+      --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.04);
+      --shadow-md: 0 10px 30px -12px rgba(24, 24, 27, 0.08), 0 2px 6px -1px rgba(24, 24, 27, 0.04);
 
-  /* Interactive Memory Channel Visualizer */
-  .mem-viz-box {
-    margin: 18px 0 22px;
-    padding: 14px 16px 12px;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    background: #fbfcfd;
-  }
-  .mem-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 12px;
-  }
-  .mem-tab {
-    border: 1px solid #cbd5e1;
-    background: #ffffff;
-    color: #334155;
-    padding: 5px 10px;
-    border-radius: 6px;
-    font-size: 12.5px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    font-weight: 500;
-  }
-  .mem-tab:hover { border-color: #01579f; color: #01579f; }
-  .mem-tab.active {
-    background: #01579f;
-    color: #ffffff;
-    border-color: #01579f;
-  }
-  .mem-viz-box svg {
-    width: 100%;
-    height: auto;
-    display: block;
-    user-select: none;
-  }
-  .bus-line {
-    fill: none;
-    stroke-width: 3;
-    stroke-linecap: round;
-    transition: stroke 0.25s, opacity 0.25s;
-  }
-  .bus-active-dual {
-    stroke: #059669;
-    stroke-dasharray: 8 6;
-    animation: memFlowDown 0.65s linear infinite;
-  }
-  .bus-active-single {
-    stroke: #d97706;
-    stroke-dasharray: 8 6;
-    animation: memFlowDown 0.95s linear infinite;
-  }
-  .bus-idle {
-    stroke: #cbd5e1;
-    opacity: 0.6;
-  }
-  @keyframes memFlowDown {
-    from { stroke-dashoffset: 28; }
-    to { stroke-dashoffset: 0; }
-  }
-  .mem-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid #e2e8f0;
-    font-size: 13px;
-    color: #475569;
-  }
-  .mem-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .mem-badge-dual { background: #d1fae5; color: #047857; }
-  .mem-badge-single { background: #fef3c7; color: #b45309; }
-  .mem-hint {
-    font-size: 12px;
-    color: #64748b;
-    margin-top: 6px;
-    text-align: right;
-  }
-</style><script type="text/javascript" src="//lib.baomitu.com/jquery/3.4.0/jquery.min.js"></script><link rel="icon" mask="" sizes="any" href="/favicon.ico"><link rel="Shortcut Icon" type="image/x-icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png"><meta name="generator" content="Hexo 4.0.0"></head><body><div class="body_container"><div id="header"><div class="site-name"><h1 class="hidden">内存双通道到底是什么？从 16G+32G 混插说起</h1><a id="logo" href="/.">LFN</a><p class="description"></p></div><div id="nav-menu"><a class="current" href="/."><i class="fa fa-home"> Home</i></a><a href="/archives/"><i class="fa fa-archive"> Archive</i></a><a href="/about/"><i class="fa fa-user"> About</i></a><a href="/atom.xml"><i class="fa fa-rss"> RSS</i></a></div></div><div class="pure-g" id="layout"><div class="pure-u-1 pure-u-md-3-4"><div class="content_container"><div class="post"><h1 class="post-title">内存双通道到底是什么？从 16G+32G 混插说起</h1><div class="post-meta">Nov 29, 2026</div><div class="post-content">
-<p>给测试机加内存时，原本是 <code>2×16G</code>，想升级但买不起一对 <code>2×32G</code>，于是动了“换一根 32G 变 <code>16G + 32G</code>”的念头。一查资料，满屏都是“前 32G 双通道、后 16G 单通道”、“Flex Mode”、“JEDEC”、“XMP”、“Rank 1/2”。</p>
-<p>说实话，刚看到“16G + 32G 会变成前 32G 双通道、后 16G 单通道”这句话时，第一反应是懵的：<strong>32G 明明是一整根插在一个槽上的，怎么就给劈开了？“前”和“后”又是指哪根插槽靠前？</strong></p>
-<p>把这两个卡点彻底想明白后，才发现网上大多数教程一开始就跳过了最关键的两个前提。这篇就按真正能听懂的顺序重写一遍。</p>
+      --ch-a: #4f46e5;
+      --ch-a-soft: rgba(79, 70, 229, 0.10);
+      --ch-a-border: rgba(79, 70, 229, 0.35);
 
-<details class="mobile-toc" open>
-  <summary><i class="fa fa-list-ul"></i> 文章目录</summary>
-  <ol>
-    <li><a href="#0x00-先把两个最让人困惑的前提说破">0x00 先把两个最让人困惑的前提说破</a></li>
-    <li><a href="#0x01-交互图解：OS-视角下的-5-种插法">0x01 交互图解：OS 视角下的 5 种插法</a></li>
-    <li><a href="#0x02-一根-32G-内存条是怎么被劈开的？">0x02 一根 32G 内存条是怎么被“劈开”的？</a></li>
-    <li><a href="#0x03-顺手搞懂-JEDEC、XMP-和-Rank">0x03 顺手搞懂 JEDEC、XMP 和 Rank</a></li>
-    <li><a href="#0x04-4-槽主板省钱扩容的正确姿势">0x04 4 槽主板省钱扩容的正确姿势</a></li>
-  </ol>
-</details>
+      --ch-b: #0d9488;
+      --ch-b-soft: rgba(13, 148, 136, 0.10);
+      --ch-b-border: rgba(13, 148, 136, 0.35);
 
-<h2 id="0x00-先把两个最让人困惑的前提说破"><a href="#0x00-先把两个最让人困惑的前提说破" class="headerlink" title="0x00 先把两个最让人困惑的前提说破"></a>0x00 先把两个最让人困惑的前提说破</h2>
+      --dual: #059669;
+      --dual-soft: rgba(5, 150, 105, 0.12);
+      --dual-border: rgba(5, 150, 105, 0.35);
 
-<p>理解双通道，最重要的不是背口诀，而是先把下面两个定义钉死：</p>
+      --single: #d97706;
+      --single-soft: rgba(217, 119, 6, 0.12);
+      --single-border: rgba(217, 119, 6, 0.38);
 
-<ol>
-  <li><strong>所谓“双通道”的通道，指的是 CPU 独立引出的 64-bit 物理数据总线，不是主板上的插槽数。</strong><br>
-  常见的消费级 CPU（比如 Intel 14 代 i5-14600KF）内部只有 <strong>2 个内存控制器通道</strong>：通道 A（64-bit）和通道 B（64-bit）。<br>
-  主板上的 4 个内存槽，从靠近 CPU 往外数：<strong>槽 1（A1）+ 槽 2（A2）共用通道 A；槽 3（B1）+ 槽 4（B2）共用通道 B</strong>。多出来的两个槽只是为了每条通道最多能插 2 根条子来凑容量。只要通道 A 有内存、通道 B 也有内存，A 和 B 就能并行传输（合起来 128-bit，带宽翻倍）——就算槽 1 和槽 3 空着，槽 2 + 槽 4 照样是满血双通道。</li>
-  <li><strong>所谓“前 32G / 后 16G”，指的不是物理插槽的前后，而是 CPU 地址空间的高低段。</strong><br>
-  对操作系统来说，内存就是一段从 <code>0G</code> 到总容量的连续地址空间。进程读写时，CPU 里的 <strong>MMU</strong> 先把虚拟地址翻译成统一连续的物理地址，紧接着 <strong>IMC（内存控制器）</strong> 再按物理地址的高低段把请求路由到通道 A 或通道 B。所以“前 32G”是指低地址段 <code>0G ~ 32G</code>，“后 16G”是指高地址段 <code>32G ~ 48G</code>，跟插槽物理位置谁靠左谁靠右毫无关系。</li>
-</ol>
+      --accent: #e11d48;
+      --accent-soft: rgba(225, 29, 72, 0.10);
 
-<h2 id="0x01-交互图解：OS-视角下的-5-种插法"><a href="#0x01-交互图解：OS-视角下的-5-种插法" class="headerlink" title="0x01 交互图解：OS 视角下的 5 种插法"></a>0x01 交互图解：OS 视角下的 5 种插法</h2>
+      --slot-empty-bg: #e4e4e7;
+      --slot-empty-stroke: #a1a1aa;
+      --slot-empty-text: #71717a;
+      --svg-card: #ffffff;
+      --svg-panel: #f4f4f5;
+      --svg-bus-idle: #d4d4d8;
 
-<p>OS 自己并不知道单双通道的存在，它只管读写连续地址；真正决定走“双车道”还是“单车道”的是中间那层 CPU 内存控制器。下面这张图可以<strong>切换 5 种常见插法</strong>，也可以直接<strong>点击上方 OS 地址条的不同位置</strong>（比如在 <code>16+32</code> 模式下分别点 <code>12G</code> 和 <code>40G</code>），观察数据包怎么在通道 A / B 上流动：</p>
-
-<div class="mem-viz-box">
-  <div class="mem-tabs" id="memTabs"></div>
-  <svg id="memViz" viewBox="0 0 760 305" xmlns="http://www.w3.org/2000/svg">
-    <text x="16" y="20" font-size="12" font-weight="600" fill="#1e293b">① OS 视角：连续物理地址空间（点击下方地址条任意位置切换访问地址）</text>
-    <g id="osBarGroup" style="cursor:pointer;">
-      <rect x="16" y="28" width="728" height="32" rx="6" fill="#f1f5f9" stroke="#cbd5e1" />
-      <rect id="osDualRect" x="16" y="28" width="480" height="32" rx="6" fill="rgba(16,185,129,0.22)" stroke="#059669" stroke-width="1.5" />
-      <rect id="osSingleRect" x="496" y="28" width="248" height="32" rx="6" fill="rgba(245,158,11,0.2)" stroke="#d97706" stroke-width="1.5" />
-      <text id="osDualText" x="256" y="48" text-anchor="middle" font-size="12" font-weight="600" fill="#047857"></text>
-      <text id="osSingleText" x="620" y="48" text-anchor="middle" font-size="12" font-weight="600" fill="#b45309"></text>
-      <g id="cursorGroup">
-        <line id="cursorLine" x1="180" y1="24" x2="180" y2="66" stroke="#01579f" stroke-width="2.5" />
-        <rect id="cursorPill" x="143" y="65" width="74" height="18" rx="9" fill="#01579f" />
-        <text id="cursorText" x="180" y="77" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">访问 16G</text>
-      </g>
-    </g>
-
-    <rect x="240" y="96" width="280" height="44" rx="8" fill="#ffffff" stroke="#01579f" stroke-width="1.5" />
-    <text x="380" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">② CPU 内存控制器 (IMC 地址路由表)</text>
-    <text id="imcStatus" x="380" y="131" text-anchor="middle" font-size="11" font-weight="600" fill="#059669"></text>
-
-    <path id="busA" class="bus-line bus-active-dual" d="M 310 140 L 310 162 L 195 162 L 195 190" />
-    <path id="busB" class="bus-line bus-active-dual" d="M 450 140 L 450 162 L 565 162 L 565 190" />
-
-    <circle id="pktA1" r="4.5" fill="#059669">
-      <animateMotion dur="0.9s" repeatCount="indefinite" path="M 310 140 L 310 162 L 195 162 L 195 190" />
-    </circle>
-    <circle id="pktA2" r="4.5" fill="#059669">
-      <animateMotion dur="0.9s" begin="0.45s" repeatCount="indefinite" path="M 310 140 L 310 162 L 195 162 L 195 190" />
-    </circle>
-    <circle id="pktB1" r="4.5" fill="#059669">
-      <animateMotion dur="0.9s" repeatCount="indefinite" path="M 450 140 L 450 162 L 565 162 L 565 190" />
-    </circle>
-    <circle id="pktB2" r="4.5" fill="#059669">
-      <animateMotion dur="0.9s" begin="0.45s" repeatCount="indefinite" path="M 450 140 L 450 162 L 565 162 L 565 190" />
-    </circle>
-
-    <text id="busALabel" x="188" y="156" text-anchor="end" font-size="11" font-weight="600" fill="#059669">通道 A 总线 (64-bit)</text>
-    <text id="busBLabel" x="572" y="156" text-anchor="start" font-size="11" font-weight="600" fill="#059669">通道 B 总线 (64-bit)</text>
-
-    <rect x="24" y="190" width="342" height="104" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-dasharray="4 3" />
-    <text id="chATitle" x="195" y="207" text-anchor="middle" font-size="12" font-weight="600" fill="#1e293b"></text>
-
-    <rect x="394" y="190" width="342" height="104" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-dasharray="4 3" />
-    <text id="chBTitle" x="565" y="207" text-anchor="middle" font-size="12" font-weight="600" fill="#1e293b"></text>
-
-    <g id="slotsLayer"></g>
-  </svg>
-  <div class="mem-footer">
-    <div id="memDesc"></div>
-    <span id="memBadge" class="mem-badge mem-badge-dual"></span>
-  </div>
-  <div class="mem-hint">提示：点击上方 OS 地址条任意位置，或切换不同插法标签实时观察路由变化</div>
-</div>
-
-<h2 id="0x02-一根-32G-内存条是怎么被劈开的？"><a href="#0x02-一根-32G-内存条是怎么被劈开的？" class="headerlink" title="0x02 一根 32G 内存条是怎么被劈开的？"></a>0x02 一根 32G 内存条是怎么被“劈开”的？</h2>
-
-<p>有了地址路由表这个视角，Intel 的 <strong>Flex Mode（弹性双通道）</strong> 一句话就能讲透：</p>
-
-<p>假设通道 A 插了一根 16G，通道 B 插了一根 32G。那根 32G 物理上当然还是完整的一根，只是 IMC 在建立地址映射表时，按两边最小容量（16G）做一比一配对：</p>
-
-<ul>
-  <li><strong>低地址段 <code>0G ~ 32G</code></strong>：IMC 把连续地址交错发给「通道 A 的全部 16G」和「通道 B 的前半段 16G」（奇数块去 A，偶数块去 B），两条 64-bit 总线同时搬运 → <strong>双通道</strong>。</li>
-  <li><strong>高地址段 <code>32G ~ 48G</code></strong>：通道 A 已经用满了，没有空间继续配对，IMC 就把这部分地址顺序直连到「通道 B 剩下的后半段 16G」，只走通道 B 一条总线 → <strong>单通道</strong>。</li>
-</ul>
-
-<p>这和磁盘阵列很像：拿一块 1T 盘和一块 2T 盘，前 1T+1T 划出来组 RAID 0 跑双倍速，大盘多出来的 1T 单独划一个普通分区用。</p>
-
-<p>由此也能直接推导出<strong>组成全双通道的唯一容量条件</strong>：</p>
-
-<blockquote><p><strong>只要 <code>通道 A 总容量（槽 1 + 槽 2）= 通道 B 总容量（槽 3 + 槽 4）</code>，就是 100% 全双通道。</strong></p></blockquote>
-
-<p>所以如果你原本有 <code>2×16G</code>，在 4 槽主板上只买得起 <strong>1 根 32G</strong>，千万别把其中一根 16G 拆下来闲置凑 48G——<strong>把原本插在槽 4 的 16G 挪到槽 1，新买的 32G 插到槽 4</strong>，变成 <code>槽1(16G) + 槽2(16G)</code> 对 <code>槽4(32G)</code>。通道 A 合计 32G，通道 B 合计 32G，不仅白多出 16G 容量，还从 Flex Mode 变成了 <strong>64G 满血全双通道</strong>。</p>
-
-<h2 id="0x03-顺手搞懂-JEDEC、XMP-和-Rank"><a href="#0x03-顺手搞懂-JEDEC、XMP-和-Rank" class="headerlink" title="0x03 顺手搞懂 JEDEC、XMP 和 Rank"></a>0x03 顺手搞懂 JEDEC、XMP 和 Rank</h2>
-
-<p>搞清楚插法之后，混插内存真正容易踩坑的其实是频率和颗粒兼容，也就是这三个词：</p>
-
-<ul>
-  <li><strong>JEDEC（国际统一默认档）</strong>：内存行业标准组织定好的通用安全规格（DDR4 常见 2133 / 2400 / 2666 / 3200 MT/s，标准电压 <code>1.2V</code>）。主板默认就跑 JEDEC，特点是插上必亮、混插最稳。</li>
-  <li><strong>XMP（厂家预设超频档）</strong>：Intel 定义的超频配置，写在内存条的 SPD 芯片里（比如标称 DDR4-3600 的条子，通常是加压到 <code>1.35V</code> 跑 3600）。BIOS 默认关闭 XMP。不同容量、不同颗粒混插时，<strong>别开 XMP</strong>，老老实实跑 JEDEC 默认频率，稳定性会高出一个量级。</li>
-  <li><strong>Rank 1（1R）与 Rank 2（2R）</strong>：一个 Rank 指内存条上凑够 64-bit 位宽、能被 CPU 作为一个整体访问的一组颗粒。常见 DDR4 16G 多是单 Rank（1R），32G 多是双 Rank（2R，相当于两个交替服务的窗口，一个刷新时 CPU 可切去读写另一个）。1R 和 2R 混插在超频（XMP）下较难调稳，但在 JEDEC 默认频率下主板原生支持，顶多首次开机内存自检慢十几秒。</li>
-</ul>
-
-<h2 id="0x04-4-槽主板省钱扩容的正确姿势"><a href="#0x04-4-槽主板省钱扩容的正确姿势" class="headerlink" title="0x04 4 槽主板省钱扩容的正确姿势"></a>0x04 4 槽主板省钱扩容的正确姿势</h2>
-
-<p>以手头一台 4 槽 DDR4 主板（<code>MSI PRO B760M-A WIFI DDR4 II</code> + <code>i5-14600KF</code>，原配两根威刚 16G 跑 JEDEC 2667）为例，总结几种常见方案：</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>插法（槽1 / 槽2 / 槽3 / 槽4）</th>
-      <th>通道 A / B</th>
-      <th>总容量与通道模式</th>
-      <th>适用场景与注意点</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><code>空 / 16G / 空 / 16G</code></td>
-      <td>16G / 16G</td>
-      <td>32G 全双通道</td>
-      <td>原状。主板布线优先插每条通道最外侧的槽 2 和槽 4。</td>
-    </tr>
-    <tr>
-      <td><code>空 / 16G / 空 / 32G</code></td>
-      <td>16G / 32G</td>
-      <td>48G（前 32G 双 + 后 16G 单）</td>
-      <td>如果 CPU 塔式风冷挡住了槽 1，退而求其次选这个；服务器/KVM 负载下容量远比带宽重要。</td>
-    </tr>
-    <tr>
-      <td><code>16G / 16G / 空 / 32G</code></td>
-      <td>32G / 32G</td>
-      <td><strong>64G 全双通道</strong></td>
-      <td><strong>只买一根 32G 时的最优解</strong>（前提是槽 1 不被风冷挡住），注意 32G 插在槽 4（B2）而不是槽 3（B1）。</td>
-    </tr>
-    <tr>
-      <td><code>16G / 16G / 16G / 16G</code></td>
-      <td>32G / 32G</td>
-      <td>64G 全双通道</td>
-      <td>再买一对同型号 <code>2×16G</code>，同颗粒兼容性最好，且 DDR4 价格常与单根 32G 接近。</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>装好内存开机进 Linux 后，顺手跑两条命令确认识别正常、没触发暗病：</p>
-
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 核对每个槽位容量、Rank 与实际生效频率</span></span><br><span class="line">sudo dmidecode -t 17 | grep -E <span class="string">'Locator:|Size:|Configured Memory Speed:|Rank:'</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 压测一段时间确认混插无 bitflip（例如测 4G 跑 2 轮）</span></span><br><span class="line">sudo memtester 4G 2</span><br></pre></td></tr></table></figure>
-
-<blockquote><p>本文完。</p></blockquote>
-</div><div class="tags"><a href="/tags/%E8%BF%90%E7%BB%B4/">运维</a></div><div class="post-nav"><a class="next" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></div></div></div></div><div class="pure-u-1-4 hidden_mid_and_down"><div id="sidebar"><div class="widget" id="toc-widget"><div class="widget-title"><i class="fa fa-list-ul"> 文章目录</i></div><ul class="toc-widget-list"><li><a href="#0x00-先把两个最让人困惑的前提说破" class="active">0x00 先把两个最让人困惑的前提说破</a></li><li><a href="#0x01-交互图解：OS-视角下的-5-种插法">0x01 交互图解：OS 视角下的 5 种插法</a></li><li><a href="#0x02-一根-32G-内存条是怎么被劈开的？">0x02 一根 32G 内存条是怎么被“劈开”的？</a></li><li><a href="#0x03-顺手搞懂-JEDEC、XMP-和-Rank">0x03 顺手搞懂 JEDEC、XMP 和 Rank</a></li><li><a href="#0x04-4-槽主板省钱扩容的正确姿势">0x04 4 槽主板省钱扩容的正确姿势</a></li></ul></div><div class="widget"><form class="search-form" action="//www.google.com/search" method="get" accept-charset="utf-8" target="_blank"><input type="text" name="q" maxlength="20" placeholder="Search"/><input type="hidden" name="sitesearch" value="https://pioneerlfn.github.io"/></form></div><div class="widget"><div class="widget-title"><i class="fa fa-folder-o"> Categories</i></div></div><div class="widget"><div class="widget-title"><i class="fa fa-star-o"> Tags</i></div><div class="tagcloud"><a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/sync-Once/" style="font-size: 15px;">sync.Once</a> <a href="/tags/atomic/" style="font-size: 15px;">atomic</a> <a href="/tags/linux-record-locking/" style="font-size: 15px;">linux, record locking</a> <a href="/tags/shadowsocks/" style="font-size: 15px;">shadowsocks</a> <a href="/tags/%E8%BF%90%E7%BB%B4/" style="font-size: 15px;">运维</a> <a href="/tags/systemd/" style="font-size: 15px;">systemd</a></div></div><div class="widget"><div class="widget-title"><i class="fa fa-file-o"> Recent</i></div><ul class="post-list"><li class="post-list-item"><a class="post-list-link" href="/2026/11/29/memory-dual-channel-flex-mode/">内存双通道到底是什么？从 16G+32G 混插说起</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/12/go-sync-Once/">Go标准库sync.Once详解</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/12/02/shadowsocks/">ubuntu上用systemd管理shadowsocks客户端</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/two-process-one-file/">两个进程同时访问同一个文件，会怎样呢？</a></li><li class="post-list-item"><a class="post-list-link" href="/2019/10/22/hello-world/">Hello World</a></li></ul></div><div class="widget"><div class="widget-title"><i class="fa fa-external-link"> Links</i></div><ul></ul><a href="http://www.example1.com/" title="site-name1" target="_blank">site-name1</a><ul></ul><a href="http://www.example2.com/" title="site-name2" target="_blank">site-name2</a><ul></ul><a href="http://www.example3.com/" title="site-name3" target="_blank">site-name3</a></div></div></div><div class="pure-u-1 pure-u-md-3-4"><div id="footer">Copyright © 2019–2026 <a href="/." rel="nofollow">LFN.</a> Powered by<a rel="nofollow" target="_blank" href="https://hexo.io"> Hexo.</a><a rel="nofollow" target="_blank" href="https://github.com/tufu9441/maupassant-hexo"> Theme</a> by<a rel="nofollow" target="_blank" href="https://github.com/pagecho"> Cho.</a></div></div></div><a class="show" id="rocket" href="#top"></a><script type="text/javascript" src="/js/totop.js?v=0.0.0" async></script><script type="text/javascript" src="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js" async></script><script type="text/javascript" src="/js/fancybox.js?v=0.0.0" async></script><link rel="stylesheet" type="text/css" href="//lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css"><script type="text/javascript" src="/js/codeblock-resizer.js?v=0.0.0"></script><script type="text/javascript" src="/js/smartresize.js?v=0.0.0"></script>
-<script>
-(function() {
-  var SCENARIOS = [
-    { id: 'cur', label: '① 现状：16+16 (32G)', slots: [0, 16, 0, 16], desc: '槽2(16G) + 槽4(16G)，通道 A=16G、B=16G，0G~32G 全程双通道。' },
-    { id: 'flex', label: '② 拆旧换新：16+32 (48G Flex)', slots: [0, 16, 0, 32], desc: '槽2(16G) + 槽4(32G)：IMC 把 B 前半 16G 与 A 配对成 0~32G（双通道），B 后半 16G 映射为 32~48G（单通道）。' },
-    { id: 'asym64', label: '③ 不拆旧条：16+16+32 (64G 推荐)', slots: [16, 16, 0, 32], desc: '旧条挪到槽1，新 32G 插槽4：通道 A(16+16=32G) 与通道 B(32G) 完全对称，0G~64G 全程满血双通道。' },
-    { id: 'wrong', label: '④ 插错同通道：16+16 (32G 单通道)', slots: [16, 16, 0, 0], desc: '两根全插在槽1+槽2（都在通道 A），通道 B 为空 → 0G~32G 全部挤在通道 A 一条 64-bit 总线上（纯单通道）。' },
-    { id: 'full64', label: '⑤ 4×16 满槽 (64G)', slots: [16, 16, 16, 16], desc: '4 个槽全插满 16G：通道 A=32G、通道 B=32G，0G~64G 全程对称双通道。' }
-  ];
-  var currentIdx = 1;
-  var cursorRatio = 0.35;
-  var tabsEl = document.getElementById('memTabs');
-  SCENARIOS.forEach(function(s, i) {
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mem-tab' + (i === currentIdx ? ' active' : '');
-    btn.textContent = s.label;
-    btn.onclick = function() {
-      currentIdx = i;
-      Array.prototype.forEach.call(tabsEl.querySelectorAll('.mem-tab'), function(b, j) { b.classList.toggle('active', j === i); });
-      var sc = SCENARIOS[i], chA = sc.slots[0] + sc.slots[1], chB = sc.slots[2] + sc.slots[3], total = chA + chB, dual = Math.min(chA, chB) * 2;
-      cursorRatio = (dual > 0 && dual < total) ? 0.80 : 0.45;
-      render();
-    };
-    tabsEl.appendChild(btn);
-  });
-  document.getElementById('osBarGroup').addEventListener('click', function(e) {
-    var svg = document.getElementById('memViz');
-    var pt = svg.createSVGPoint();
-    pt.x = e.clientX; pt.y = e.clientY;
-    var svgP = pt.matrixTransform(svg.getScreenCTM().inverse());
-    cursorRatio = Math.max(0.02, Math.min(0.98, (svgP.x - 16) / 728));
-    render();
-  });
-  function render() {
-    var sc = SCENARIOS[currentIdx], s1 = sc.slots[0], s2 = sc.slots[1], s3 = sc.slots[2], s4 = sc.slots[3];
-    var chA = s1 + s2, chB = s3 + s4, total = chA + chB, dualCap = Math.min(chA, chB) * 2;
-    var addrGB = Math.max(1, Math.min(total, Math.round(cursorRatio * total)));
-    var inDual = dualCap > 0 && (cursorRatio * total) <= dualCap;
-    var singleSide = chA > chB ? 'A' : 'B';
-    var barX = 16, barW = 728, dualW = total > 0 ? (dualCap / total) * barW : 0, singleW = barW - dualW;
-
-    var dualRect = document.getElementById('osDualRect'), singleRect = document.getElementById('osSingleRect');
-    var dualText = document.getElementById('osDualText'), singleText = document.getElementById('osSingleText');
-    dualRect.setAttribute('width', Math.max(0, dualW));
-    dualRect.style.display = dualW > 0 ? '' : 'none';
-    dualText.style.display = dualW > 0 ? '' : 'none';
-    dualText.setAttribute('x', barX + dualW / 2);
-    dualText.textContent = '0G ~ ' + dualCap + 'G：交错映射（双通道 2×）';
-
-    singleRect.setAttribute('x', barX + dualW);
-    singleRect.setAttribute('width', Math.max(0, singleW));
-    singleRect.style.display = singleW > 0 ? '' : 'none';
-    singleText.style.display = singleW > 0 ? '' : 'none';
-    singleText.setAttribute('x', barX + dualW + singleW / 2);
-    singleText.textContent = dualCap > 0
-      ? (dualCap + 'G ~ ' + total + 'G：直连通道 ' + singleSide + '（单通道 1×）')
-      : ('0G ~ ' + total + 'G：仅通道 ' + singleSide + '（纯单通道 1×）');
-
-    var cx = barX + cursorRatio * barW, pillW = 74, pillX = Math.max(16, Math.min(744 - pillW, cx - pillW / 2));
-    document.getElementById('cursorLine').setAttribute('x1', cx);
-    document.getElementById('cursorLine').setAttribute('x2', cx);
-    document.getElementById('cursorPill').setAttribute('x', pillX);
-    document.getElementById('cursorText').setAttribute('x', pillX + pillW / 2);
-    document.getElementById('cursorText').textContent = '访问 ' + addrGB + 'G';
-
-    var busA = document.getElementById('busA'), busB = document.getElementById('busB');
-    var pktA = [document.getElementById('pktA1'), document.getElementById('pktA2')];
-    var pktB = [document.getElementById('pktB1'), document.getElementById('pktB2')];
-    var imcStatus = document.getElementById('imcStatus'), badge = document.getElementById('memBadge');
-    var busALabel = document.getElementById('busALabel'), busBLabel = document.getElementById('busBLabel');
-
-    if (inDual) {
-      busA.setAttribute('class', 'bus-line bus-active-dual');
-      busB.setAttribute('class', 'bus-line bus-active-dual');
-      pktA.concat(pktB).forEach(function(p) { p.style.opacity = '1'; p.setAttribute('fill', '#059669'); });
-      busALabel.setAttribute('fill', '#059669'); busBLabel.setAttribute('fill', '#059669');
-      imcStatus.setAttribute('fill', '#059669');
-      imcStatus.textContent = '命中 0~' + dualCap + 'G：A/B 交错并行 · 128-bit 双车道';
-      badge.className = 'mem-badge mem-badge-dual';
-      badge.textContent = '● 双通道并行 (128-bit)';
-    } else {
-      var activeA = singleSide === 'A';
-      busA.setAttribute('class', activeA ? 'bus-line bus-active-single' : 'bus-line bus-idle');
-      busB.setAttribute('class', !activeA ? 'bus-line bus-active-single' : 'bus-line bus-idle');
-      pktA.forEach(function(p) { p.style.opacity = activeA ? '1' : '0'; p.setAttribute('fill', '#d97706'); });
-      pktB.forEach(function(p) { p.style.opacity = !activeA ? '1' : '0'; p.setAttribute('fill', '#d97706'); });
-      busALabel.setAttribute('fill', activeA ? '#d97706' : '#94a3b8');
-      busBLabel.setAttribute('fill', !activeA ? '#d97706' : '#94a3b8');
-      imcStatus.setAttribute('fill', '#d97706');
-      imcStatus.textContent = '命中 ' + dualCap + '~' + total + 'G：仅直连通道 ' + singleSide + ' · 64-bit 单车道';
-      badge.className = 'mem-badge mem-badge-single';
-      badge.textContent = '● 单通道直连 (通道 ' + singleSide + ' · 64-bit)';
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
     }
 
-    document.getElementById('chATitle').textContent = '③ 通道 A（槽 1 + 槽 2，合计 ' + chA + 'G）';
-    document.getElementById('chBTitle').textContent = '③ 通道 B（槽 3 + 槽 4，合计 ' + chB + 'G）';
+    [data-theme="dark"] {
+      --bg: #0b0f17;
+      --bg-elevated: #111827;
+      --bg-subtle: #161f30;
+      --bg-code: #080c14;
+      --ink: #f1f5f9;
+      --ink-secondary: #cbd5e1;
+      --ink-muted: #94a3b8;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.24);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 18px 40px -16px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.08);
 
-    var slotsLayer = document.getElementById('slotsLayer');
-    slotsLayer.innerHTML = '';
-    var slotDefs = [
-      { name: '槽 1 (A1)', cap: s1, x: 42, ch: 'A' },
-      { name: '槽 2 (A2)', cap: s2, x: 202, ch: 'A' },
-      { name: '槽 3 (B1)', cap: s3, x: 412, ch: 'B' },
-      { name: '槽 4 (B2)', cap: s4, x: 572, ch: 'B' }
-    ];
-    var remDualA = dualCap / 2, remDualB = dualCap / 2;
-    slotDefs.forEach(function(sl) {
-      var w = 146, h = 68, y = 216;
-      var g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      if (sl.cap === 0) {
-        g.innerHTML =
-          '<rect x="' + sl.x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 3" />' +
-          '<text x="' + (sl.x + w/2) + '" y="' + (y + 18) + '" text-anchor="middle" font-size="11" font-weight="600" fill="#334155">' + sl.name + '</text>' +
-          '<rect x="' + (sl.x + 14) + '" y="' + (y + 27) + '" width="' + (w - 28) + '" height="12" rx="3" fill="#e2e8f0" stroke="#64748b" stroke-width="1" />' +
-          '<line x1="' + (sl.x + 20) + '" y1="' + (y + 33) + '" x2="' + (sl.x + w/2 - 6) + '" y2="' + (y + 33) + '" stroke="#64748b" stroke-width="1.5" stroke-dasharray="2 2" />' +
-          '<rect x="' + (sl.x + w/2 - 3) + '" y="' + (y + 29) + '" width="6" height="8" rx="1" fill="#64748b" />' +
-          '<line x1="' + (sl.x + w/2 + 6) + '" y1="' + (y + 33) + '" x2="' + (sl.x + w - 20) + '" y2="' + (y + 33) + '" stroke="#64748b" stroke-width="1.5" stroke-dasharray="2 2" />' +
-          '<text x="' + (sl.x + w/2) + '" y="' + (y + 56) + '" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b">未插（空槽）</text>';
-      } else {
-        var dualPart = sl.ch === 'A' ? Math.min(sl.cap, remDualA) : Math.min(sl.cap, remDualB);
-        if (sl.ch === 'A') remDualA -= dualPart; else remDualB -= dualPart;
-        var singlePart = sl.cap - dualPart;
-        var dualH = (dualPart / sl.cap) * (h - 22), singleH = (h - 22) - dualH;
-        var dualLit = inDual && dualPart > 0;
-        var singleLit = !inDual && singlePart > 0 && sl.ch === singleSide;
-        var inner =
-          '<rect x="' + sl.x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="#ffffff" stroke="' + (dualLit ? '#059669' : (singleLit ? '#d97706' : '#94a3b8')) + '" stroke-width="' + ((dualLit || singleLit) ? 2 : 1.2) + '" />' +
-          '<text x="' + (sl.x + w/2) + '" y="' + (y + 15) + '" text-anchor="middle" font-size="11" font-weight="600" fill="#1e293b">' + sl.name + ' · ' + sl.cap + 'G</text>';
-        if (dualPart > 0) {
-          var dh = Math.max(18, dualH - 2);
-          inner +=
-            '<rect x="' + (sl.x + 5) + '" y="' + (y + 20) + '" width="' + (w - 10) + '" height="' + dh + '" rx="4" fill="' + (dualLit ? 'rgba(16,185,129,0.28)' : 'rgba(16,185,129,0.12)') + '" stroke="#059669" stroke-width="' + (dualLit ? 1.5 : 0.8) + '" />' +
-            '<text x="' + (sl.x + w/2) + '" y="' + (y + 20 + dh/2 + 4) + '" text-anchor="middle" font-size="10.5" font-weight="600" fill="#047857">' + (singlePart > 0 ? ('前半 ' + dualPart + 'G (配对双通道)') : (dualPart + 'G (双通道)')) + '</text>';
-        }
-        if (singlePart > 0) {
-          var sy = y + 20 + (dualPart > 0 ? dualH : 0);
-          var sh = Math.max(18, (dualPart > 0 ? singleH : (h - 24)));
-          inner +=
-            '<rect x="' + (sl.x + 5) + '" y="' + sy + '" width="' + (w - 10) + '" height="' + sh + '" rx="4" fill="' + (singleLit ? 'rgba(245,158,11,0.30)' : 'rgba(245,158,11,0.12)') + '" stroke="#d97706" stroke-width="' + (singleLit ? 1.5 : 0.8) + '" />' +
-            '<text x="' + (sl.x + w/2) + '" y="' + (sy + sh/2 + 4) + '" text-anchor="middle" font-size="10.5" font-weight="600" fill="#b45309">' + (dualPart > 0 ? ('后半 ' + singlePart + 'G (单通道)') : (singlePart + 'G (单通道)')) + '</text>';
-        }
-        g.innerHTML = inner;
+      --ch-a: #818cf8;
+      --ch-a-soft: rgba(129, 140, 248, 0.14);
+      --ch-a-border: rgba(129, 140, 248, 0.42);
+
+      --ch-b: #2dd4bf;
+      --ch-b-soft: rgba(45, 212, 191, 0.14);
+      --ch-b-border: rgba(45, 212, 191, 0.42);
+
+      --dual: #34d399;
+      --dual-soft: rgba(52, 211, 153, 0.15);
+      --dual-border: rgba(52, 211, 153, 0.42);
+
+      --single: #fbbf24;
+      --single-soft: rgba(251, 191, 36, 0.15);
+      --single-border: rgba(251, 191, 36, 0.42);
+
+      --accent: #fb7185;
+      --accent-soft: rgba(251, 113, 133, 0.14);
+
+      --slot-empty-bg: #1e293b;
+      --slot-empty-stroke: #64748b;
+      --slot-empty-text: #94a3b8;
+      --svg-card: #111827;
+      --svg-panel: #0f172a;
+      --svg-bus-idle: #334155;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      padding: 0.14em 0.42em;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+
+    /* Sticky Top Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.04em;
+    }
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--ch-a), var(--ch-b));
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+      color: var(--ink-muted);
+    }
+    .nav-links a:hover { color: var(--ink); }
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .theme-btn:hover { border-color: var(--ch-a); transform: translateY(-1px); }
+
+    /* Main Container */
+    .page {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 48px 24px 88px;
+    }
+
+    /* Hero */
+    .hero {
+      text-align: left;
+      margin-bottom: 44px;
+    }
+    .hero-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ch-a);
+      background: var(--ch-a-soft);
+      border: 1px solid var(--ch-a-border);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      margin: 0 0 14px;
+      font-size: clamp(30px, 4.4vw, 44px);
+      line-height: 1.18;
+      letter-spacing: -0.025em;
+      font-weight: 800;
+    }
+    .hero-lead {
+      margin: 0 0 28px;
+      font-size: 17px;
+      color: var(--ink-secondary);
+      max-width: 720px;
+    }
+
+    /* Two-column Key Premises (TL;DR) */
+    .premises-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .premise-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px 22px;
+      box-shadow: var(--shadow-sm);
+      position: relative;
+      overflow: hidden;
+    }
+    .premise-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+    }
+    .premise-card.a::before { background: var(--ch-a); }
+    .premise-card.b::before { background: var(--ch-b); }
+    .premise-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .premise-card.a .premise-kicker { color: var(--ch-a); }
+    .premise-card.b .premise-kicker { color: var(--ch-b); }
+    .premise-title {
+      font-size: 18px;
+      font-weight: 700;
+      margin: 0 0 6px;
+    }
+    .premise-desc {
+      margin: 0;
+      font-size: 14.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* Sections */
+    .section {
+      margin-top: 64px;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .section-num {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ch-a);
+      background: var(--ch-a-soft);
+      padding: 3px 9px;
+      border-radius: 6px;
+    }
+    .section h2 {
+      margin: 0;
+      font-size: clamp(22px, 2.8vw, 28px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .section-lead {
+      margin: 0 0 22px;
+      font-size: 15.5px;
+      color: var(--ink-secondary);
+      max-width: 780px;
+    }
+
+    /* Diagram Figure Frame */
+    .figure-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-md);
+    }
+    .figure-card svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .figure-caption {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border-strong);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+    .figure-caption strong { color: var(--ink); }
+
+    /* Interactive Lab */
+    .lab-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      box-shadow: var(--shadow-md);
+    }
+    .lab-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .preset-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .preset-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .preset-btn:hover {
+      border-color: var(--ch-a);
+      color: var(--ink);
+    }
+    .preset-btn.active {
+      background: var(--ch-a);
+      border-color: var(--ch-a);
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+    }
+    .pulse-btn {
+      border: 1px solid var(--dual-border);
+      background: var(--dual-soft);
+      color: var(--dual);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    .pulse-btn:hover { transform: translateY(-1px); }
+
+    .lab-stage {
+      background: var(--svg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      overflow: hidden;
+    }
+    .lab-stage svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .lab-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .metric-box {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+    }
+    .metric-label {
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-bottom: 4px;
+    }
+    .metric-value {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .metric-value.dual { color: var(--dual); }
+    .metric-value.single { color: var(--single); }
+    .lab-verdict {
+      margin-top: 12px;
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      background: var(--ch-a-soft);
+      border: 1px solid var(--ch-a-border);
+      font-size: 14px;
+      color: var(--ink);
+    }
+
+    /* Three-column cards */
+    .cards-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .info-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .info-card-tag {
+      display: inline-flex;
+      align-self: flex-start;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border);
+    }
+    .info-card h3 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+    .info-card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+    .mini-svg-wrap {
+      background: var(--svg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px;
+    }
+    .mini-svg-wrap svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* Upgrade Plan Cards (Replaces ugly table) */
+    .plans-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .plan-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .plan-card.recommended {
+      border-color: var(--dual-border);
+      box-shadow: 0 0 0 1px var(--dual-border), var(--shadow-md);
+    }
+    .plan-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .plan-title {
+      font-size: 17px;
+      font-weight: 800;
+      margin: 0;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .badge.neutral { background: var(--bg-subtle); color: var(--ink-muted); border: 1px solid var(--border); }
+    .badge.warn { background: var(--single-soft); color: var(--single); border: 1px solid var(--single-border); }
+    .badge.best { background: var(--dual-soft); color: var(--dual); border: 1px solid var(--dual-border); }
+    .badge.info { background: var(--ch-a-soft); color: var(--ch-a); border: 1px solid var(--ch-a-border); }
+
+    /* Visual 4-slot bar inside plan cards */
+    .mini-slots {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .mini-slot {
+      border-radius: 8px;
+      padding: 8px 6px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .mini-slot span {
+      display: block;
+      font-size: 10px;
+      font-weight: 600;
+      opacity: 0.78;
+      margin-bottom: 2px;
+    }
+    .mini-slot.empty {
+      background: var(--slot-empty-bg);
+      border: 1.5px dashed var(--slot-empty-stroke);
+      color: var(--slot-empty-text);
+    }
+    .mini-slot.fill-a {
+      background: var(--ch-a-soft);
+      border: 1.5px solid var(--ch-a-border);
+      color: var(--ch-a);
+    }
+    .mini-slot.fill-b {
+      background: var(--ch-b-soft);
+      border: 1.5px solid var(--ch-b-border);
+      color: var(--ch-b);
+    }
+
+    /* Dual/Single channel progress bar */
+    .ratio-bar {
+      height: 10px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--bg-subtle);
+      display: flex;
+    }
+    .ratio-dual { background: var(--dual); height: 100%; }
+    .ratio-single { background: var(--single); height: 100%; }
+    .plan-stats {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-family: var(--font-mono);
+      color: var(--ink-muted);
+      margin-top: -8px;
+    }
+    .plan-note {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* Terminal verification box */
+    .cmd-card {
+      margin-top: 20px;
+      background: var(--bg-code);
+      color: #e2e8f0;
+      border-radius: var(--radius-lg);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      overflow: hidden;
+      box-shadow: var(--shadow-md);
+    }
+    .cmd-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      font-size: 12.5px;
+      color: #94a3b8;
+    }
+    .cmd-dots { display: flex; gap: 6px; align-items: center; }
+    .cmd-dots i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+    .copy-btn {
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .cmd-pre {
+      margin: 0;
+      padding: 16px 18px;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      line-height: 1.75;
+      overflow-x: auto;
+    }
+    .cmd-comment { color: #64748b; }
+
+    /* Footer */
+    .footer {
+      margin-top: 72px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+    .footer a:hover { color: var(--ink); }
+
+    /* SVG interactive hints */
+    .addr-zone { cursor: pointer; transition: opacity 0.15s ease; }
+    .addr-zone:hover { opacity: 0.9; }
+
+    @media (max-width: 820px) {
+      .premises-grid, .cards-3, .plans-grid, .lab-metrics {
+        grid-template-columns: 1fr;
       }
-      slotsLayer.appendChild(g);
-    });
-    document.getElementById('memDesc').innerHTML = '<strong>' + sc.label + '：</strong>' + sc.desc;
-  }
-  render();
-})();
-(function() {
-  var links = document.querySelectorAll('.toc-widget-list a');
-  if (!links.length) return;
-  var headings = Array.prototype.map.call(links, function(a) {
-    return document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
-  }).filter(Boolean);
-  function onScroll() {
-    var y = window.scrollY + 110;
-    var cur = headings[0];
-    for (var i = 0; i < headings.length; i++) {
-      if (headings[i].offsetTop <= y) cur = headings[i];
+      .page { padding: 32px 16px 64px; }
+      .nav-links { gap: 12px; }
     }
-    if (!cur) return;
-    for (var j = 0; j < links.length; j++) {
-      links[j].classList.toggle('active', decodeURIComponent(links[j].getAttribute('href').slice(1)) === cur.id);
-    }
-  }
-  window.addEventListener('scroll', onScroll, { passive: true });
-  onScroll();
-})();
-</script></div></body></html>
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-dot"></span>
+        <span>LFN</span>
+      </a>
+      <nav class="nav-links">
+        <a href="/">Home</a>
+        <a href="/archives/">Archives</a>
+        <a href="/about/">About</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="切换明暗主题">
+          <span id="themeIcon">◐</span>
+          <span id="themeText">主题</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-meta">硬件图解 · 2026-11-29 · 约 4 分钟</div>
+      <h1>彻底看懂内存双通道</h1>
+      <p class="hero-lead">
+        从 <code>16G + 32G</code> 混插说起：为什么一根 32G 内存会被"劈成两半"？忘掉插槽编号，先钉死下面两个前提，后面所有概念一眼就能看透。
+      </p>
+
+      <div class="premises-grid">
+        <div class="premise-card a">
+          <div class="premise-kicker">前提 01 · 通道 ≠ 插槽</div>
+          <h2 class="premise-title">所谓"双通道"，是 CPU 引出的 2 条独立数据总线</h2>
+          <p class="premise-desc">主板 4 个槽只是 <strong>槽 1+2 共用通道 A</strong>、<strong>槽 3+4 共用通道 B</strong>。两条总线同时干活就是 128-bit 双通道，哪怕空着 2 个槽也照样满血。</p>
+        </div>
+        <div class="premise-card b">
+          <div class="premise-kicker">前提 02 · 前后 ≠ 插槽顺序</div>
+          <h2 class="premise-title">"前 32G / 后 16G"指的是 CPU MMU 看到的物理地址段</h2>
+          <p class="premise-desc">对 OS 而言内存是一段连续地址（<code>0 ~ 48G</code>）。<strong>低地址 0~32G</strong> 被内存控制器交织发往 A/B 两路，<strong>高地址 32~48G</strong> 落到多出来的那一路。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 01 -->
+    <section class="section" id="sec-channel">
+      <div class="section-head">
+        <span class="section-num">01</span>
+        <h2>4 个插槽，为什么只有 2 个通道？</h2>
+      </div>
+      <p class="section-lead">
+        消费级 CPU（如 Intel i5-14600KF）内部只有 <strong>2 个 64-bit 内存通道</strong>。主板做成 4 个槽，只是允许每条通道最多挂 2 根条子来凑容量。
+      </p>
+
+      <div class="figure-card">
+        <svg viewBox="0 0 880 300" role="img" aria-label="CPU 双通道与主板 4 插槽连线图">
+          <!-- CPU Box -->
+          <rect x="280" y="16" width="320" height="72" rx="14" fill="var(--svg-panel)" stroke="var(--border-strong)" stroke-width="1.5"/>
+          <text x="440" y="42" text-anchor="middle" font-size="14" font-weight="800" fill="var(--ink)">CPU（集成内存控制器 IMC）</text>
+          <rect x="302" y="52" width="128" height="24" rx="6" fill="var(--ch-a-soft)" stroke="var(--ch-a-border)"/>
+          <text x="366" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ch-a)">通道 A · 64-bit</text>
+          <rect x="450" y="52" width="128" height="24" rx="6" fill="var(--ch-b-soft)" stroke="var(--ch-b-border)"/>
+          <text x="514" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ch-b)">通道 B · 64-bit</text>
+
+          <!-- Bus Lines A -->
+          <path d="M 366 76 L 366 116 L 145 116 L 145 162" fill="none" stroke="var(--ch-a)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 366 116 L 315 116 L 315 162" fill="none" stroke="var(--ch-a)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Bus Lines B -->
+          <path d="M 514 76 L 514 116 L 565 116 L 565 162" fill="none" stroke="var(--ch-b)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 514 116 L 735 116 L 735 162" fill="none" stroke="var(--ch-b)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+          <!-- Channel Group Frames -->
+          <rect x="48" y="144" width="364" height="122" rx="14" fill="var(--ch-a-soft)" stroke="var(--ch-a-border)" stroke-dasharray="6 4"/>
+          <text x="230" y="286" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ch-a)">槽 1 + 槽 2 共用通道 A（64-bit）</text>
+
+          <rect x="468" y="144" width="364" height="122" rx="14" fill="var(--ch-b-soft)" stroke="var(--ch-b-border)" stroke-dasharray="6 4"/>
+          <text x="650" y="286" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ch-b)">槽 3 + 槽 4 共用通道 B（64-bit）</text>
+
+          <!-- Slot 1 (Empty) -->
+          <rect x="74" y="166" width="142" height="80" rx="10" fill="var(--slot-empty-bg)" stroke="var(--slot-empty-stroke)" stroke-width="1.6" stroke-dasharray="5 4"/>
+          <line x1="92" y1="226" x2="140" y2="226" stroke="var(--slot-empty-stroke)" stroke-width="3" stroke-linecap="round"/>
+          <line x1="150" y1="226" x2="198" y2="226" stroke="var(--slot-empty-stroke)" stroke-width="3" stroke-linecap="round"/>
+          <text x="145" y="190" text-anchor="middle" font-size="12" font-weight="700" fill="var(--slot-empty-text)">槽 1 (DIMMA1)</text>
+          <text x="145" y="210" text-anchor="middle" font-size="13" font-weight="700" fill="var(--slot-empty-text)">空槽</text>
+
+          <!-- Slot 2 (Populated) -->
+          <rect x="244" y="166" width="142" height="80" rx="10" fill="var(--svg-card)" stroke="var(--ch-a)" stroke-width="2.2"/>
+          <rect x="244" y="166" width="142" height="24" rx="8" fill="var(--ch-a)"/>
+          <text x="315" y="182" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">槽 2 (DIMMA2) ★优先</text>
+          <text x="315" y="216" text-anchor="middle" font-size="19" font-weight="800" fill="var(--ch-a)">16 GB</text>
+          <text x="315" y="235" text-anchor="middle" font-size="11" fill="var(--ink-muted)">通道 A 在岗</text>
+
+          <!-- Slot 3 (Empty) -->
+          <rect x="494" y="166" width="142" height="80" rx="10" fill="var(--slot-empty-bg)" stroke="var(--slot-empty-stroke)" stroke-width="1.6" stroke-dasharray="5 4"/>
+          <line x1="512" y1="226" x2="560" y2="226" stroke="var(--slot-empty-stroke)" stroke-width="3" stroke-linecap="round"/>
+          <line x1="570" y1="226" x2="618" y2="226" stroke="var(--slot-empty-stroke)" stroke-width="3" stroke-linecap="round"/>
+          <text x="565" y="190" text-anchor="middle" font-size="12" font-weight="700" fill="var(--slot-empty-text)">槽 3 (DIMMB1)</text>
+          <text x="565" y="210" text-anchor="middle" font-size="13" font-weight="700" fill="var(--slot-empty-text)">空槽</text>
+
+          <!-- Slot 4 (Populated) -->
+          <rect x="664" y="166" width="142" height="80" rx="10" fill="var(--svg-card)" stroke="var(--ch-b)" stroke-width="2.2"/>
+          <rect x="664" y="166" width="142" height="24" rx="8" fill="var(--ch-b)"/>
+          <text x="735" y="182" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">槽 4 (DIMMB2) ★优先</text>
+          <text x="735" y="216" text-anchor="middle" font-size="19" font-weight="800" fill="var(--ch-b)">16 GB</text>
+          <text x="735" y="235" text-anchor="middle" font-size="11" fill="var(--ink-muted)">通道 B 在岗</text>
+        </svg>
+        <div class="figure-caption">
+          <span><strong>结论：</strong>通道 A 有条 + 通道 B 有条 = <strong>128-bit 满血双通道</strong>。插满 4 根并不会变"四通道"。</span>
+          <span>推荐插法：先插 <code>A2 + B2</code>（槽 2 与槽 4）</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 02 -->
+    <section class="section" id="sec-mmu">
+      <div class="section-head">
+        <span class="section-num">02</span>
+        <h2>16G + 32G 时，32G 是怎么被"劈开"的？</h2>
+      </div>
+      <p class="section-lead">
+        物理上 32G 当然还是一整根插在槽 4 里。被"劈开"的是 <strong>CPU 内存控制器（IMC）的地址路由表</strong>——它把连续的物理地址分成两段来发包。
+      </p>
+
+      <div class="figure-card">
+        <svg viewBox="0 0 880 330" role="img" aria-label="OS 连续地址到 MMU 与 IMC 交织映射图">
+          <!-- Tier 1: OS Address Space -->
+          <text x="36" y="30" font-size="12.5" font-weight="700" fill="var(--ink-muted)">① OS / 进程看到的连续物理地址（48 GB）</text>
+          <rect x="36" y="42" width="538" height="44" rx="10" fill="var(--dual-soft)" stroke="var(--dual)" stroke-width="2"/>
+          <text x="305" y="61" text-anchor="middle" font-size="14" font-weight="800" fill="var(--dual)">低地址段 0 GB ~ 32 GB（双通道交织 · 128-bit）</text>
+          <text x="305" y="78" text-anchor="middle" font-size="11.5" fill="var(--ink-secondary)">连续地址按缓存行交替切块，同时发往通道 A 和通道 B</text>
+
+          <rect x="582" y="42" width="262" height="44" rx="10" fill="var(--single-soft)" stroke="var(--single)" stroke-width="2"/>
+          <text x="713" y="61" text-anchor="middle" font-size="14" font-weight="800" fill="var(--single)">高地址段 32 ~ 48 GB（单通道）</text>
+          <text x="713" y="78" text-anchor="middle" font-size="11.5" fill="var(--ink-secondary)">通道 A 已配完，只能走通道 B 独享</text>
+
+          <!-- Arrows to IMC -->
+          <path d="M 305 86 L 305 124" stroke="var(--dual)" stroke-width="2.5" stroke-dasharray="4 3"/>
+          <polygon points="305,130 299,120 311,120" fill="var(--dual)"/>
+          <path d="M 713 86 L 713 124" stroke="var(--single)" stroke-width="2.5" stroke-dasharray="4 3"/>
+          <polygon points="713,130 707,120 719,120" fill="var(--single)"/>
+
+          <!-- Tier 2: MMU + IMC -->
+          <rect x="140" y="132" width="600" height="54" rx="12" fill="var(--svg-panel)" stroke="var(--border-strong)" stroke-width="1.5"/>
+          <text x="440" y="155" text-anchor="middle" font-size="14" font-weight="800" fill="var(--ink)">CPU MMU（虚拟地址 → 物理地址）→ IMC 路由分发</text>
+          <text x="440" y="175" text-anchor="middle" font-size="12" fill="var(--ink-muted)">addr &lt; 32G：A / B 并行双发（对称区）　　|　　addr ≥ 32G：仅发往 B 剩余 16G（非对称区）</text>
+
+          <!-- Routing paths to physical sticks -->
+          <path d="M 300 186 L 240 226" fill="none" stroke="var(--ch-a)" stroke-width="3"/>
+          <path d="M 420 186 L 515 226" fill="none" stroke="var(--dual)" stroke-width="3"/>
+          <path d="M 650 186 L 745 226" fill="none" stroke="var(--single)" stroke-width="3" stroke-dasharray="6 4"/>
+
+          <!-- Tier 3: Physical Sticks -->
+          <text x="36" y="218" font-size="12.5" font-weight="700" fill="var(--ink-muted)">③ 物理内存条（硬件实态）</text>
+
+          <!-- Stick A: 16G -->
+          <rect x="36" y="232" width="328" height="74" rx="12" fill="var(--ch-a-soft)" stroke="var(--ch-a)" stroke-width="2"/>
+          <text x="200" y="259" text-anchor="middle" font-size="16" font-weight="800" fill="var(--ch-a)">通道 A · 16 GB 整根</text>
+          <text x="200" y="281" text-anchor="middle" font-size="12.5" fill="var(--ink-secondary)">100% 参与低地址 0~32G 交织</text>
+          <text x="200" y="298" text-anchor="middle" font-size="11" fill="var(--ink-muted)">（槽 2 · DIMMA2）</text>
+
+          <!-- Stick B: 32G split logically -->
+          <rect x="404" y="232" width="440" height="74" rx="12" fill="var(--svg-card)" stroke="var(--ch-b)" stroke-width="2.2"/>
+          <!-- Left half of 32G -->
+          <rect x="408" y="236" width="214" height="66" rx="9" fill="var(--dual-soft)"/>
+          <text x="515" y="261" text-anchor="middle" font-size="14" font-weight="800" fill="var(--dual)">前 16 GB（与 A 配对）</text>
+          <text x="515" y="281" text-anchor="middle" font-size="11.5" fill="var(--ink-secondary)">服务 0~32G 双通道区</text>
+          <!-- Logical dashed cut -->
+          <line x1="624" y1="238" x2="624" y2="300" stroke="var(--ink-muted)" stroke-width="1.8" stroke-dasharray="4 3"/>
+          <!-- Right half of 32G -->
+          <rect x="626" y="236" width="214" height="66" rx="9" fill="var(--single-soft)"/>
+          <text x="733" y="261" text-anchor="middle" font-size="14" font-weight="800" fill="var(--single)">后 16 GB（落单）</text>
+          <text x="733" y="281" text-anchor="middle" font-size="11.5" fill="var(--ink-secondary)">服务 32~48G 单通道区</text>
+          <text x="624" y="322" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ch-b)">通道 B · 物理上仍是槽 4 里一整根 32 GB（弹性 Flex 模式）</text>
+        </svg>
+        <div class="figure-caption">
+          <span><strong>关键直觉：</strong>OS 优先使用低地址，所以日常内存占用 &lt; 32G 时基本全跑在双通道；只有超过 32G 的部分才退化到单通道。</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 03: Interactive Lab -->
+    <section class="section" id="sec-lab">
+      <div class="section-head">
+        <span class="section-num">03</span>
+        <h2>动手试一试：5 种插法实时动画实验台</h2>
+      </div>
+      <p class="section-lead">
+        切换不同插法，<strong>点击上方 OS 地址条的绿色或橙色区域</strong>，观察 CPU 读写请求如何穿过 MMU / IMC 流向物理插槽。
+      </p>
+
+      <div class="lab-card">
+        <div class="lab-controls">
+          <div class="preset-pills" id="presetBar">
+            <button class="preset-btn" data-preset="sym32" type="button">2×16G 对称双通道</button>
+            <button class="preset-btn active" data-preset="flex48" type="button">16G + 32G（Flex 48G）</button>
+            <button class="preset-btn" data-preset="bal64" type="button">16+16 + 32（全 64G 双通道 ★）</button>
+            <button class="preset-btn" data-preset="quad64" type="button">4×16G 四槽全满</button>
+            <button class="preset-btn" data-preset="wrong32" type="button">16+16 误插同通道</button>
+          </div>
+          <button class="pulse-btn" id="replayBtn" type="button">▶ 模拟发包</button>
+        </div>
+
+        <div class="lab-stage">
+          <svg id="labSvg" viewBox="0 0 880 390" role="img" aria-label="内存双通道交互式动画模拟器">
+            <!-- OS Bar Header -->
+            <text x="28" y="26" font-size="12" font-weight="700" fill="var(--ink-muted)">OS 连续物理地址空间（点击色块触发读写发包）</text>
+            <text id="labModeBadge" x="852" y="26" text-anchor="end" font-size="12.5" font-weight="800" fill="var(--dual)">Flex 混合模式</text>
+
+            <!-- OS Dual + Single Bar Group -->
+            <g id="osDualGroup" class="addr-zone">
+              <rect id="osDualRect" x="28" y="36" width="548" height="44" rx="10" fill="var(--dual-soft)" stroke="var(--dual)" stroke-width="2"/>
+              <text id="osDualText" x="302" y="63" text-anchor="middle" font-size="14" font-weight="800" fill="var(--dual)">0 ~ 32 GB · 双通道交织（点我发包）</text>
+            </g>
+            <g id="osSingleGroup" class="addr-zone">
+              <rect id="osSingleRect" x="584" y="36" width="268" height="44" rx="10" fill="var(--single-soft)" stroke="var(--single)" stroke-width="2"/>
+              <text id="osSingleText" x="718" y="63" text-anchor="middle" font-size="13.5" font-weight="800" fill="var(--single)">32 ~ 48 GB · 单通道</text>
+            </g>
+
+            <!-- Bus Paths (OS -> IMC -> Channels) -->
+            <path id="pathIn" d="M 440 80 L 440 124" fill="none" stroke="var(--svg-bus-idle)" stroke-width="3"/>
+            <path id="pathBusA" d="M 330 184 L 330 202 L 230 202 L 230 226" fill="none" stroke="var(--ch-a)" stroke-width="3.2" stroke-linejoin="round"/>
+            <path id="pathBusB" d="M 550 184 L 550 202 L 650 202 L 650 226" fill="none" stroke="var(--ch-b)" stroke-width="3.2" stroke-linejoin="round"/>
+
+            <!-- IMC Router Box -->
+            <rect x="216" y="126" width="448" height="58" rx="12" fill="var(--svg-card)" stroke="var(--border-strong)" stroke-width="1.6"/>
+            <text x="440" y="150" text-anchor="middle" font-size="14" font-weight="800" fill="var(--ink)">CPU MMU → IMC 内存控制器</text>
+            <text id="imcStatus" x="440" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="var(--dual)">发包：0~32G → 128-bit 双路并行（A + B）</text>
+
+            <!-- Channel A Container -->
+            <rect x="28" y="226" width="400" height="146" rx="14" fill="var(--svg-card)" stroke="var(--ch-a-border)" stroke-width="1.5"/>
+            <text x="46" y="250" font-size="13" font-weight="800" fill="var(--ch-a)">通道 A（64-bit 总线）</text>
+            <text id="chATotal" x="410" y="250" text-anchor="end" font-size="12.5" font-weight="700" fill="var(--ink-muted)">合计 16 GB</text>
+
+            <!-- Channel B Container -->
+            <rect x="452" y="226" width="400" height="146" rx="14" fill="var(--svg-card)" stroke="var(--ch-b-border)" stroke-width="1.5"/>
+            <text x="470" y="250" font-size="13" font-weight="800" fill="var(--ch-b)">通道 B（64-bit 总线）</text>
+            <text id="chBTotal" x="834" y="250" text-anchor="end" font-size="12.5" font-weight="700" fill="var(--ink-muted)">合计 32 GB</text>
+
+            <!-- 4 Slots rendered dynamically -->
+            <g id="slotsLayer"></g>
+
+            <!-- Animated Packets Layer -->
+            <g id="packetsLayer"></g>
+          </svg>
+        </div>
+
+        <div class="lab-metrics">
+          <div class="metric-box">
+            <div class="metric-label">总可用容量</div>
+            <div class="metric-value" id="statTotal">48 GB</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">双通道区间（128-bit）</div>
+            <div class="metric-value dual" id="statDual">0 ~ 32 GB</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">单通道区间（64-bit）</div>
+            <div class="metric-value single" id="statSingle">32 ~ 48 GB</div>
+          </div>
+        </div>
+        <div class="lab-verdict" id="labVerdict"></div>
+      </div>
+    </section>
+
+    <!-- Section 04 -->
+    <section class="section" id="sec-balance">
+      <div class="section-head">
+        <span class="section-num">04</span>
+        <h2>只要通道 A 和通道 B 总容量相等就行了吗？</h2>
+      </div>
+      <p class="section-lead">
+        <strong>对于 95% 的日常与服务器负载，是的！</strong>比如 <code>16 + 16</code>（通道 A = 32G）配一根 <code>32G</code>（通道 B = 32G），就是满血 64G 全双通道。只需要注意下面 3 个工程边界：
+      </p>
+
+      <div class="cards-3">
+        <div class="info-card">
+          <span class="info-card-tag">边界 01 · 木桶效应</span>
+          <h3>频率与时序全员看齐最慢那根</h3>
+          <p>3200 MT/s 混插 2667 MT/s，最终全员降频跑 2667。不同颗粒混插时 XMP 也大概率开不了，稳妥起见直接跑 JEDEC 默频。</p>
+        </div>
+        <div class="info-card">
+          <span class="info-card-tag">边界 02 · 主板走线</span>
+          <h3>单根优先插槽 2 / 槽 4</h3>
+          <p>主流 Daisy-Chain 走线要求每条通道优先插最外侧槽（<code>A2 / B2</code>）以减少信号反射。所以 <code>16+16+32</code> 时，32G 应插 <strong>槽 4 (B2)</strong>。</p>
+        </div>
+        <div class="info-card">
+          <span class="info-card-tag">边界 03 · IMC 负载</span>
+          <h3>4 根满插比 2 根更难拉高频</h3>
+          <p>高频超频（如 DDR4 3600+）时 2 根比 4 根更稳；但如果你跑 2667 / 3200 默频做开发机或 KVM 宿主机，3 根或 4 根完全没问题。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 05: JEDEC / XMP / Rank -->
+    <section class="section" id="sec-terms">
+      <div class="section-head">
+        <span class="section-num">05</span>
+        <h2>一图看懂 JEDEC、XMP 与 Rank</h2>
+      </div>
+      <p class="section-lead">
+        用 <code>dmidecode -t 17</code> 查内存时，常看到 <code>Configured Memory Speed: 2667 MT/s</code> 和 <code>Rank: 1</code>——它们跟双通道完全是不同维度的概念。
+      </p>
+
+      <div class="cards-3">
+        <!-- Card 1: JEDEC vs XMP -->
+        <div class="info-card">
+          <span class="info-card-tag">频率标准</span>
+          <h3>JEDEC（保底）vs XMP（超频）</h3>
+          <div class="mini-svg-wrap">
+            <svg viewBox="0 0 260 112" role="img" aria-label="JEDEC 与 XMP 频率对比">
+              <text x="10" y="22" font-size="11.5" font-weight="700" fill="var(--ink-muted)">JEDEC 默频 · 1.2V 稳如老狗</text>
+              <rect x="10" y="30" width="240" height="18" rx="6" fill="var(--bg-subtle)"/>
+              <rect x="10" y="30" width="170" height="18" rx="6" fill="var(--ch-a)"/>
+              <text x="188" y="43" font-size="11.5" font-weight="800" fill="var(--ch-a)">2667</text>
+
+              <text x="10" y="74" font-size="11.5" font-weight="700" fill="var(--ink-muted)">XMP 预设 · 1.35V 手动开启</text>
+              <rect x="10" y="82" width="240" height="18" rx="6" fill="var(--bg-subtle)"/>
+              <rect x="10" y="82" width="224" height="18" rx="6" fill="var(--accent)"/>
+              <text x="200" y="95" text-anchor="end" font-size="11.5" font-weight="800" fill="#ffffff">3600 MT/s</text>
+            </svg>
+          </div>
+          <p><strong>JEDEC</strong> 是插上就能亮机的国际安全档；<strong>XMP</strong> 是厂商写进内存条的官方超频档案，不去 BIOS 开就会一直跑 JEDEC。</p>
+        </div>
+
+        <!-- Card 2: Rank 1 vs Rank 2 -->
+        <div class="info-card">
+          <span class="info-card-tag">颗粒组织</span>
+          <h3>Rank 1（单组）vs Rank 2（双组）</h3>
+          <div class="mini-svg-wrap">
+            <svg viewBox="0 0 260 112" role="img" aria-label="Rank 1 与 Rank 2 颗粒对比">
+              <text x="10" y="20" font-size="11" font-weight="700" fill="var(--ink-muted)">1R（单组 64-bit 颗粒）</text>
+              <rect x="10" y="26" width="240" height="22" rx="5" fill="var(--ch-b-soft)" stroke="var(--ch-b)"/>
+              <rect x="20" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+              <rect x="48" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+              <rect x="76" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+              <rect x="104" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+              <rect x="132" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+              <rect x="160" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+              <rect x="188" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+              <rect x="216" y="31" width="22" height="12" rx="2" fill="var(--ch-b)"/>
+
+              <text x="10" y="70" font-size="11" font-weight="700" fill="var(--ink-muted)">2R（两组 64-bit 交替排班）</text>
+              <rect x="10" y="76" width="240" height="14" rx="4" fill="var(--ch-a-soft)" stroke="var(--ch-a)"/>
+              <text x="130" y="86.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--ch-a)">Rank 0（正在传输）</text>
+              <rect x="10" y="93" width="240" height="14" rx="4" fill="var(--dual-soft)" stroke="var(--dual)"/>
+              <text x="130" y="103.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--dual)">Rank 1（提前预充电藏延迟）</text>
+            </svg>
+          </div>
+          <p><strong>Rank</strong> 是内存条内部独立可寻址的 64-bit 颗粒组。2R 可让两组颗粒交错刷新，同频下吞吐略高（约 3~8%），但更吃控制器负载。</p>
+        </div>
+
+        <!-- Card 3: One-line Highway Analogy -->
+        <div class="info-card">
+          <span class="info-card-tag">一句话记牢</span>
+          <h3>用高速公路类比三个概念</h3>
+          <div class="mini-svg-wrap">
+            <svg viewBox="0 0 260 112" role="img" aria-label="高速公路类比">
+              <rect x="8" y="8" width="244" height="28" rx="7" fill="var(--ch-a-soft)"/>
+              <text x="18" y="26" font-size="12" font-weight="800" fill="var(--ch-a)">通道数</text>
+              <text x="76" y="26" font-size="12" fill="var(--ink)">＝ 双向几车道（1路 / 2路）</text>
+
+              <rect x="8" y="42" width="244" height="28" rx="7" fill="var(--accent-soft)"/>
+              <text x="18" y="60" font-size="12" font-weight="800" fill="var(--accent)">JEDEC/XMP</text>
+              <text x="94" y="60" font-size="12" fill="var(--ink)">＝ 限速牌（2667 / 3600）</text>
+
+              <rect x="8" y="76" width="244" height="28" rx="7" fill="var(--ch-b-soft)"/>
+              <text x="18" y="94" font-size="12" font-weight="800" fill="var(--ch-b)">Rank</text>
+              <text x="76" y="94" font-size="12" fill="var(--ink)">＝ 单层大巴 / 双层交替发车</text>
+            </svg>
+          </div>
+          <p>带宽收益排序永远是：<strong>双通道（翻倍） &gt; 提频 XMP（10~20%） &gt; 双 Rank（3~8%）</strong>。装机先保双通道，再谈高频。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 06: Visual Upgrade Plans -->
+    <section class="section" id="sec-upgrade">
+      <div class="section-head">
+        <span class="section-num">06</span>
+        <h2>4 槽主板扩容方案速查</h2>
+      </div>
+      <p class="section-lead">
+        以手头 4 槽 DDR4 主板（<code>MSI PRO B760M-A</code> + <code>i5-14600KF</code>，原配 <code>2×16G</code> 跑 2667）为例，4 种方案一眼对比：
+      </p>
+
+      <div class="plans-grid">
+        <!-- Plan 1 -->
+        <div class="plan-card">
+          <div class="plan-top">
+            <h3 class="plan-title">32 GB · 原配现状</h3>
+            <span class="badge neutral">对称双通道</span>
+          </div>
+          <div class="mini-slots">
+            <div class="mini-slot empty"><span>A1 槽1</span>空</div>
+            <div class="mini-slot fill-a"><span>A2 槽2</span>16G</div>
+            <div class="mini-slot empty"><span>B1 槽3</span>空</div>
+            <div class="mini-slot fill-b"><span>B2 槽4</span>16G</div>
+          </div>
+          <div class="ratio-bar"><div class="ratio-dual" style="width:100%"></div></div>
+          <div class="plan-stats"><span>通道 A 16G / B 16G</span><span>100% 双通道</span></div>
+          <p class="plan-note">标准双槽插法（A2 + B2），信号最干净、最容易开 XMP。</p>
+        </div>
+
+        <!-- Plan 2 -->
+        <div class="plan-card">
+          <div class="plan-top">
+            <h3 class="plan-title">48 GB · 换一根 32G</h3>
+            <span class="badge warn">Flex 混合模式</span>
+          </div>
+          <div class="mini-slots">
+            <div class="mini-slot empty"><span>A1 槽1</span>空</div>
+            <div class="mini-slot fill-a"><span>A2 槽2</span>16G</div>
+            <div class="mini-slot empty"><span>B1 槽3</span>空</div>
+            <div class="mini-slot fill-b"><span>B2 槽4</span>32G</div>
+          </div>
+          <div class="ratio-bar">
+            <div class="ratio-dual" style="width:66.7%"></div>
+            <div class="ratio-single" style="width:33.3%"></div>
+          </div>
+          <div class="plan-stats"><span>前 32G 双 · 后 16G 单</span><span>67% 双 / 33% 单</span></div>
+          <p class="plan-note">如果塔式风冷挡住槽 1 只能插两根，退选这个；KVM/容器场景容量远比尾部带宽重要。</p>
+        </div>
+
+        <!-- Plan 3: Recommended -->
+        <div class="plan-card recommended">
+          <div class="plan-top">
+            <h3 class="plan-title">64 GB · 补一根 32G</h3>
+            <span class="badge best">只买 1 根最优解 ★</span>
+          </div>
+          <div class="mini-slots">
+            <div class="mini-slot fill-a"><span>A1 槽1</span>16G</div>
+            <div class="mini-slot fill-a"><span>A2 槽2</span>16G</div>
+            <div class="mini-slot empty"><span>B1 槽3</span>空</div>
+            <div class="mini-slot fill-b"><span>B2 槽4</span>32G</div>
+          </div>
+          <div class="ratio-bar"><div class="ratio-dual" style="width:100%"></div></div>
+          <div class="plan-stats"><span>通道 A 32G / B 32G</span><span>100% 全双通道</span></div>
+          <p class="plan-note">原配两根 16G 挪到槽 1+2，新买 32G 插 <strong>槽 4 (B2)</strong>；容量翻倍且全段双通道，还不浪费旧条。</p>
+        </div>
+
+        <!-- Plan 4 -->
+        <div class="plan-card">
+          <div class="plan-top">
+            <h3 class="plan-title">64 GB · 再买一对 2×16G</h3>
+            <span class="badge info">兼容性最佳</span>
+          </div>
+          <div class="mini-slots">
+            <div class="mini-slot fill-a"><span>A1 槽1</span>16G</div>
+            <div class="mini-slot fill-a"><span>A2 槽2</span>16G</div>
+            <div class="mini-slot fill-b"><span>B1 槽3</span>16G</div>
+            <div class="mini-slot fill-b"><span>B2 槽4</span>16G</div>
+          </div>
+          <div class="ratio-bar"><div class="ratio-dual" style="width:100%"></div></div>
+          <div class="plan-stats"><span>通道 A 32G / B 32G</span><span>100% 全双通道</span></div>
+          <p class="plan-note">DDR4 时代 2×16G 价格常和单根 32G 接近；买同型号同颗粒最省心，全段对称双通道。</p>
+        </div>
+      </div>
+
+      <!-- Verification Commands -->
+      <div class="cmd-card">
+        <div class="cmd-head">
+          <div class="cmd-dots">
+            <i style="background:#ef4444"></i>
+            <i style="background:#f59e0b"></i>
+            <i style="background:#10b981"></i>
+            <span style="margin-left:8px">装机后 Linux 验收命令</span>
+          </div>
+          <button class="copy-btn" id="copyCmdBtn" type="button">复制命令</button>
+        </div>
+        <pre class="cmd-pre" id="verifyCmd"><span class="cmd-comment"># 1. 核对每个槽位的容量、Rank 与实际生效频率</span>
+sudo dmidecode -t 17 | grep -E 'Locator:|Size:|Configured Memory Speed:|Rank:'
+
+<span class="cmd-comment"># 2. 混插后压测确认无 bitflip（例如测 4G 跑 2 轮）</span>
+sudo memtester 4G 2</pre>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>© 2026 LFN · 原生 SVG 图解</span>
+      <div style="display:flex;gap:18px;">
+        <a href="/">返回首页</a>
+        <a href="/archives/">文章归档</a>
+        <a href="#top" onclick="window.scrollTo({top:0,behavior:'smooth'});return false;">回到顶部 ↑</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      /* Theme Toggle */
+      var root = document.documentElement;
+      var themeBtn = document.getElementById('themeToggle');
+      var themeIcon = document.getElementById('themeIcon');
+      var themeText = document.getElementById('themeText');
+
+      function syncThemeUI() {
+        var dark = root.getAttribute('data-theme') === 'dark';
+        themeIcon.textContent = dark ? '☀' : '☾';
+        themeText.textContent = dark ? '浅色' : '深色';
+      }
+      syncThemeUI();
+
+      themeBtn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        try { localStorage.setItem('lfn-theme', next); } catch (e) {}
+        syncThemeUI();
+      });
+
+      /* Copy Command */
+      var copyBtn = document.getElementById('copyCmdBtn');
+      copyBtn.addEventListener('click', function () {
+        var raw = "sudo dmidecode -t 17 | grep -E 'Locator:|Size:|Configured Memory Speed:|Rank:'\nsudo memtester 4G 2";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(raw).then(function () {
+            copyBtn.textContent = '已复制 ✓';
+            setTimeout(function () { copyBtn.textContent = '复制命令'; }, 1600);
+          });
+        }
+      });
+
+      /* Interactive Lab */
+      var PRESETS = {
+        sym32: {
+          mode: '对称双通道 · 128-bit',
+          slots: [0, 16, 0, 16],
+          dual: 32,
+          single: 0,
+          singleChannel: null,
+          verdict: '通道 A = 16G，通道 B = 16G。整个 0~32G 地址空间 100% 交织双发，虽然槽 1 和槽 3 空着，但带宽已经是满血双通道。'
+        },
+        flex48: {
+          mode: 'Flex 弹性混合模式',
+          slots: [0, 16, 0, 32],
+          dual: 32,
+          single: 16,
+          singleChannel: 'B',
+          verdict: '通道 A = 16G，通道 B = 32G。IMC 把低地址 0~32G 交织到 A(16G) + B 前半段(16G)；高地址 32~48G 单独走 B 后半段(16G)。'
+        },
+        bal64: {
+          mode: '非对称插法 · 全 64G 双通道 ★',
+          slots: [16, 16, 0, 32],
+          dual: 64,
+          single: 0,
+          singleChannel: null,
+          verdict: '通道 A = 16+16 = 32G，通道 B = 32G。两边总容量打平，整个 0~64G 都是满血双通道！只买一根 32G 时的最优插法。'
+        },
+        quad64: {
+          mode: '四槽对称 · 全 64G 双通道',
+          slots: [16, 16, 16, 16],
+          dual: 64,
+          single: 0,
+          singleChannel: null,
+          verdict: '通道 A = 32G，通道 B = 32G。四根全满仍是双通道（不是四通道），全段 0~64G 交织双发，同型号颗粒兼容性最好。'
+        },
+        wrong32: {
+          mode: '单通道误插 · 仅 64-bit',
+          slots: [16, 16, 0, 0],
+          dual: 0,
+          single: 32,
+          singleChannel: 'A',
+          verdict: '两根 16G 都插在通道 A（槽 1 + 槽 2），通道 B 完全空着！所有 0~32G 请求只能挤在单条 64-bit 总线上，带宽直接腰斩。'
+        }
+      };
+
+      var currentKey = 'flex48';
+      var activeZone = 'dual';
+      var animTimers = [];
+
+      var svgNS = 'http://www.w3.org/2000/svg';
+      var slotsLayer = document.getElementById('slotsLayer');
+      var packetsLayer = document.getElementById('packetsLayer');
+      var osDualGroup = document.getElementById('osDualGroup');
+      var osSingleGroup = document.getElementById('osSingleGroup');
+      var osDualRect = document.getElementById('osDualRect');
+      var osDualText = document.getElementById('osDualText');
+      var osSingleRect = document.getElementById('osSingleRect');
+      var osSingleText = document.getElementById('osSingleText');
+      var labModeBadge = document.getElementById('labModeBadge');
+      var imcStatus = document.getElementById('imcStatus');
+      var chATotal = document.getElementById('chATotal');
+      var chBTotal = document.getElementById('chBTotal');
+      var pathBusA = document.getElementById('pathBusA');
+      var pathBusB = document.getElementById('pathBusB');
+      var statTotal = document.getElementById('statTotal');
+      var statDual = document.getElementById('statDual');
+      var statSingle = document.getElementById('statSingle');
+      var labVerdict = document.getElementById('labVerdict');
+
+      function el(tag, attrs) {
+        var node = document.createElementNS(svgNS, tag);
+        for (var k in attrs) node.setAttribute(k, attrs[k]);
+        return node;
+      }
+
+      function clearAnimations() {
+        while (animTimers.length) clearTimeout(animTimers.pop());
+        packetsLayer.innerHTML = '';
+      }
+
+      function renderSlots(p) {
+        slotsLayer.innerHTML = '';
+        var slotMeta = [
+          { name: '槽 1 (A1)', x: 48, ch: 'A' },
+          { name: '槽 2 (A2)', x: 236, ch: 'A' },
+          { name: '槽 3 (B1)', x: 472, ch: 'B' },
+          { name: '槽 4 (B2)', x: 660, ch: 'B' }
+        ];
+        var chA = p.slots[0] + p.slots[1];
+        var chB = p.slots[2] + p.slots[3];
+        chATotal.textContent = '合计 ' + chA + ' GB';
+        chBTotal.textContent = '合计 ' + chB + ' GB';
+
+        slotMeta.forEach(function (m, idx) {
+          var size = p.slots[idx];
+          var g = el('g', {});
+          var isA = m.ch === 'A';
+          var colorVar = isA ? 'var(--ch-a)' : 'var(--ch-b)';
+          var softVar = isA ? 'var(--ch-a-soft)' : 'var(--ch-b-soft)';
+
+          if (size === 0) {
+            /* High-contrast empty DIMM slot with PCB key notch */
+            g.appendChild(el('rect', {
+              x: m.x, y: 266, width: 172, height: 88, rx: 10,
+              fill: 'var(--slot-empty-bg)',
+              stroke: 'var(--slot-empty-stroke)',
+              'stroke-width': '1.6',
+              'stroke-dasharray': '5 4'
+            }));
+            g.appendChild(el('line', { x1: m.x + 18, y1: 334, x2: m.x + 78, y2: 334, stroke: 'var(--slot-empty-stroke)', 'stroke-width': '3', 'stroke-linecap': 'round' }));
+            g.appendChild(el('line', { x1: m.x + 94, y1: 334, x2: m.x + 154, y2: 334, stroke: 'var(--slot-empty-stroke)', 'stroke-width': '3', 'stroke-linecap': 'round' }));
+            var t1 = el('text', { x: m.x + 86, y: 292, 'text-anchor': 'middle', 'font-size': '12', 'font-weight': '700', fill: 'var(--slot-empty-text)' });
+            t1.textContent = m.name;
+            var t2 = el('text', { x: m.x + 86, y: 316, 'text-anchor': 'middle', 'font-size': '13.5', 'font-weight': '700', fill: 'var(--slot-empty-text)' });
+            t2.textContent = '未插（空槽）';
+            g.appendChild(t1);
+            g.appendChild(t2);
+          } else {
+            var isFlexSplit = (p.single > 0 && p.dual > 0 && p.singleChannel === m.ch && size === 32);
+            g.appendChild(el('rect', {
+              x: m.x, y: 266, width: 172, height: 88, rx: 10,
+              fill: isFlexSplit ? 'var(--svg-panel)' : softVar,
+              stroke: colorVar,
+              'stroke-width': '2'
+            }));
+            if (isFlexSplit) {
+              g.appendChild(el('rect', { x: m.x + 3, y: 292, width: 81, height: 37, rx: 6, fill: 'var(--dual-soft)' }));
+              g.appendChild(el('rect', { x: m.x + 88, y: 292, width: 81, height: 37, rx: 6, fill: 'var(--single-soft)' }));
+              g.appendChild(el('line', { x1: m.x + 86, y1: 294, x2: m.x + 86, y2: 327, stroke: 'var(--ink-muted)', 'stroke-width': '1.4', 'stroke-dasharray': '3 3' }));
+              var sL = el('text', { x: m.x + 43, y: 315, 'text-anchor': 'middle', 'font-size': '12.5', 'font-weight': '800', fill: 'var(--dual)' });
+              sL.textContent = '16G 双';
+              var sR = el('text', { x: m.x + 128, y: 315, 'text-anchor': 'middle', 'font-size': '12.5', 'font-weight': '800', fill: 'var(--single)' });
+              sR.textContent = '16G 单';
+              var sSub = el('text', { x: m.x + 86, y: 344, 'text-anchor': 'middle', 'font-size': '10.5', fill: 'var(--ink-muted)' });
+              sSub.textContent = '逻辑切分（物理整根 32G）';
+              g.appendChild(sL);
+              g.appendChild(sR);
+              g.appendChild(sSub);
+            } else {
+              var cap = el('text', { x: m.x + 86, y: 325, 'text-anchor': 'middle', 'font-size': '20', 'font-weight': '800', fill: colorVar });
+              cap.textContent = size + ' GB';
+              var sub = el('text', { x: m.x + 86, y: 344, 'text-anchor': 'middle', 'font-size': '11', fill: 'var(--ink-muted)' });
+              sub.textContent = p.dual > 0 ? '参与双通道交织' : '仅单通道运行';
+              g.appendChild(cap);
+              g.appendChild(sub);
+            }
+            /* Slot header bar */
+            g.appendChild(el('rect', { x: m.x, y: 266, width: 172, height: 22, rx: 8, fill: colorVar }));
+            var hdr = el('text', { x: m.x + 86, y: 281, 'text-anchor': 'middle', 'font-size': '11.5', 'font-weight': '700', fill: '#ffffff' });
+            hdr.textContent = m.name;
+            g.appendChild(hdr);
+          }
+          slotsLayer.appendChild(g);
+        });
+      }
+
+      function spawnPacket(points, color, delayMs) {
+        var timer = setTimeout(function () {
+          var c = el('circle', { r: '6', fill: color, stroke: '#ffffff', 'stroke-width': '1.8' });
+          var d = 'M ' + points.map(function (pt) { return pt[0] + ' ' + pt[1]; }).join(' L ');
+          var anim = el('animateMotion', { dur: '0.85s', repeatCount: '1', fill: 'freeze', path: d });
+          c.appendChild(anim);
+          packetsLayer.appendChild(c);
+          var rm = setTimeout(function () { if (c.parentNode) c.parentNode.removeChild(c); }, 920);
+          animTimers.push(rm);
+        }, delayMs);
+        animTimers.push(timer);
+      }
+
+      function fireBurst(zone) {
+        var p = PRESETS[currentKey];
+        if (zone === 'dual' && p.dual === 0) zone = 'single';
+        if (zone === 'single' && p.single === 0) zone = 'dual';
+        activeZone = zone;
+        clearAnimations();
+
+        var isDual = (zone === 'dual');
+        var sendA = isDual || p.singleChannel === 'A';
+        var sendB = isDual || p.singleChannel === 'B';
+
+        pathBusA.setAttribute('stroke', sendA ? 'var(--ch-a)' : 'var(--svg-bus-idle)');
+        pathBusA.setAttribute('stroke-width', sendA ? '3.5' : '2');
+        pathBusB.setAttribute('stroke', sendB ? 'var(--ch-b)' : 'var(--svg-bus-idle)');
+        pathBusB.setAttribute('stroke-width', sendB ? '3.5' : '2');
+
+        if (isDual) {
+          imcStatus.textContent = '发包：0~' + p.dual + 'G → 128-bit 双路并行（A + B 同时传输）';
+          imcStatus.setAttribute('fill', 'var(--dual)');
+        } else {
+          var start = p.dual;
+          var end = p.dual + p.single;
+          imcStatus.textContent = '发包：' + start + '~' + end + 'G → 64-bit 单路串行（仅走通道 ' + p.singleChannel + '）';
+          imcStatus.setAttribute('fill', 'var(--single)');
+        }
+
+        var originX = isDual
+          ? (parseFloat(osDualRect.getAttribute('x')) + parseFloat(osDualRect.getAttribute('width')) / 2)
+          : (parseFloat(osSingleRect.getAttribute('x')) + parseFloat(osSingleRect.getAttribute('width')) / 2);
+
+        for (var i = 0; i < 3; i++) {
+          var delay = i * 240;
+          if (sendA) {
+            spawnPacket([[originX, 80], [440, 126], [330, 202], [230, 202], [230, 266]], 'var(--ch-a)', delay);
+          }
+          if (sendB) {
+            spawnPacket([[originX, 80], [440, 126], [550, 202], [650, 202], [650, 266]], 'var(--ch-b)', delay + (isDual ? 30 : 0));
+          }
+        }
+      }
+
+      function renderPreset(key) {
+        currentKey = key;
+        var p = PRESETS[key];
+        var total = p.dual + p.single;
+        var fullW = 824;
+
+        labModeBadge.textContent = p.mode;
+        labModeBadge.setAttribute('fill', p.single === 0 ? 'var(--dual)' : (p.dual === 0 ? 'var(--single)' : 'var(--ch-a)'));
+
+        if (p.dual > 0 && p.single > 0) {
+          var dualW = Math.round(fullW * (p.dual / total)) - 4;
+          var singleW = fullW - dualW - 8;
+          osDualGroup.style.display = '';
+          osSingleGroup.style.display = '';
+          osDualRect.setAttribute('x', 28);
+          osDualRect.setAttribute('width', dualW);
+          osDualText.setAttribute('x', 28 + dualW / 2);
+          osDualText.textContent = '0 ~ ' + p.dual + ' GB · 双通道交织（点我发包）';
+
+          osSingleRect.setAttribute('x', 28 + dualW + 8);
+          osSingleRect.setAttribute('width', singleW);
+          osSingleText.setAttribute('x', 28 + dualW + 8 + singleW / 2);
+          osSingleText.textContent = p.dual + ' ~ ' + total + ' GB · 单通道（点我发包）';
+        } else if (p.dual > 0) {
+          osDualGroup.style.display = '';
+          osSingleGroup.style.display = 'none';
+          osDualRect.setAttribute('x', 28);
+          osDualRect.setAttribute('width', fullW);
+          osDualText.setAttribute('x', 28 + fullW / 2);
+          osDualText.textContent = '0 ~ ' + total + ' GB · 全段 100% 双通道交织（点我发包）';
+        } else {
+          osDualGroup.style.display = 'none';
+          osSingleGroup.style.display = '';
+          osSingleRect.setAttribute('x', 28);
+          osSingleRect.setAttribute('width', fullW);
+          osSingleText.setAttribute('x', 28 + fullW / 2);
+          osSingleText.textContent = '0 ~ ' + total + ' GB · 全段单通道 64-bit（点我发包）';
+        }
+
+        renderSlots(p);
+
+        statTotal.textContent = total + ' GB';
+        statDual.textContent = p.dual > 0 ? ('0 ~ ' + p.dual + ' GB') : '无（0 GB）';
+        statSingle.textContent = p.single > 0 ? (p.dual + ' ~ ' + total + ' GB') : '无（0 GB）';
+        labVerdict.textContent = p.verdict;
+
+        fireBurst(p.dual > 0 ? 'dual' : 'single');
+      }
+
+      document.getElementById('presetBar').addEventListener('click', function (e) {
+        var btn = e.target.closest('.preset-btn');
+        if (!btn) return;
+        document.querySelectorAll('.preset-btn').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        renderPreset(btn.getAttribute('data-preset'));
+      });
+
+      osDualGroup.addEventListener('click', function () { fireBurst('dual'); });
+      osSingleGroup.addEventListener('click', function () { fireBurst('single'); });
+      document.getElementById('replayBtn').addEventListener('click', function () { fireBurst(activeZone); });
+
+      renderPreset('flex48');
+    })();
+  </script>
+</body>
+</html>
