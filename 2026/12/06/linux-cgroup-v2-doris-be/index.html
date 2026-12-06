@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta name="description" content="不讲玄学概念，直接拆解 Linux 内核 /sys/fs/cgroup 的真实文件机制、cgroup v2 逐层授权规则、Docker 容器 --cgroupns=host 挂载关系与 Doris BE Workload Group 实战，附 3 个原生 SVG 交互图解与 5 个零风险实操实验。" />
+<meta name="description" content="容器化配置 Apache Doris BE Workload Group 时踩坑复盘：梳理 Linux /sys/fs/cgroup 文件接口、cgroup v2 逐层授权规则与 Docker --cgroupns=host 挂载机制，附 3 个原生 SVG 交互图解与 5 个本地实操实验。" />
 <title>从零掌握 Linux cgroup v2：逐层授权、容器挂载与 Doris BE 实战 | LFN</title>
 <link rel="icon" href="/favicon.ico" />
 <style>
@@ -430,7 +430,7 @@
   <main class="container">
     <div class="hero">
       <h1>从零掌握 Linux cgroup v2（直通 Doris BE 生产场景）</h1>
-      <p>不讲玄学概念，直接拆解 Linux 内核在 <code>/sys/fs/cgroup</code> 里的真实文件机制、cgroup v2 的逐层授权规则、Docker 容器挂载关系，并提供 5 个可在任意 cgroup v2 Linux 主机直接执行的零风险实操实验。</p>
+      <p>最近在容器里配置 Apache Doris BE 的 Workload Group 时，接连遇到宿主机重启后目录清空、多级子目录缺少 <code>cpu.max</code> 以及 <code>--cgroupns=host</code> 进程迁移被拒这几个典型问题。这篇笔记从 <code>/sys/fs/cgroup</code> 的文件接口讲起，把 cgroup v2 的逐层授权规则和 Docker 容器挂载机制理顺，文末附了 5 个可在本地安全复现的实操实验。</p>
       <div class="env-bar">
         <span class="env-pill">日期: 2026-12-06</span>
         <span class="env-pill">OS: Debian 12 (Linux 6.1)</span>
