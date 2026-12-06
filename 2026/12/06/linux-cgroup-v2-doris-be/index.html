@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="description" content="不讲玄学概念，直接拆解 Linux 内核 /sys/fs/cgroup 的真实文件机制、cgroup v2 逐层授权规则、Docker 容器 --cgroupns=host 挂载关系与 Doris BE Workload Group 实战，附 3 个原生 SVG 交互图解与 5 个零风险实操实验。" />
+<title>从零掌握 Linux cgroup v2：逐层授权、容器挂载与 Doris BE 实战 | LFN</title>
+<link rel="icon" href="/favicon.ico" />
+<style>
+  :root {
+    --bg: #f8fafc;
+    --bg-card: #ffffff;
+    --bg-code: #0f172a;
+    --bg-subtle: #f1f5f9;
+    --bg-accent: #eff6ff;
+    --bg-warn: #fffbeb;
+    --bg-ok: #ecfdf5;
+    --bg-err: #fef2f2;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --text-code: #e2e8f0;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --ok: #059669;
+    --warn: #d97706;
+    --err: #dc2626;
+    --purple: #7c3aed;
+    --svg-bg: #ffffff;
+    --svg-node: #f8fafc;
+    --svg-node-active: #dbeafe;
+    --svg-node-ok: #d1fae5;
+    --svg-node-err: #fee2e2;
+    --svg-line: #94a3b8;
+    --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  [data-theme="dark"] {
+    --bg: #0b1120;
+    --bg-card: #111827;
+    --bg-code: #020617;
+    --bg-subtle: #1e293b;
+    --bg-accent: #172554;
+    --bg-warn: #2c1d05;
+    --bg-ok: #052e1e;
+    --bg-err: #2f0d12;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --text-code: #e2e8f0;
+    --border: #1e293b;
+    --border-strong: #334155;
+    --primary: #60a5fa;
+    --primary-hover: #93c5fd;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --purple: #a78bfa;
+    --svg-bg: #0f172a;
+    --svg-node: #1e293b;
+    --svg-node-active: #1e3a5f;
+    --svg-node-ok: #064e3b;
+    --svg-node-err: #450a0a;
+    --svg-line: #64748b;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+    font-size: 15px;
+  }
+
+  /* Topbar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .topbar-title {
+    font-weight: 700;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-home {
+    color: var(--text);
+    text-decoration: none;
+    font-family: Georgia, "Times New Roman", serif;
+    letter-spacing: 0.06em;
+    padding-right: 10px;
+    border-right: 1px solid var(--border-strong);
+  }
+  .brand-home:hover { color: var(--primary); }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--bg-accent);
+    color: var(--primary);
+    border: 1px solid var(--border);
+  }
+  .nav-links {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .nav-links a {
+    color: var(--text-muted);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .nav-links a:hover { color: var(--primary); }
+  .theme-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .theme-btn:hover { border-color: var(--primary); }
+
+  /* Layout */
+  .container {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 28px 24px 80px;
+  }
+  .hero {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px 32px;
+    margin-bottom: 28px;
+    box-shadow: var(--shadow);
+  }
+  .hero h1 {
+    margin: 0 0 10px;
+    font-size: 26px;
+    line-height: 1.3;
+  }
+  .hero p {
+    margin: 0 0 16px;
+    color: var(--text-muted);
+  }
+  .env-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 12.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  .env-pill {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 6px;
+    color: var(--text);
+  }
+
+  section {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 26px 30px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow);
+  }
+  h2 {
+    margin: 0 0 14px;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sec-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  h3 {
+    margin: 20px 0 8px;
+    font-size: 16px;
+  }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 14px; padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.9em;
+    background: var(--bg-subtle);
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+  }
+
+  /* Callouts */
+  .callout {
+    border-radius: 10px;
+    padding: 13px 16px;
+    margin: 14px 0;
+    border: 1px solid var(--border);
+    font-size: 14px;
+  }
+  .callout-info { background: var(--bg-accent); border-left: 4px solid var(--primary); }
+  .callout-warn { background: var(--bg-warn); border-left: 4px solid var(--warn); }
+  .callout-ok { background: var(--bg-ok); border-left: 4px solid var(--ok); }
+  .callout-err { background: var(--bg-err); border-left: 4px solid var(--err); }
+  .callout strong { display: inline-block; margin-bottom: 2px; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 14px;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--bg-subtle);
+    font-weight: 600;
+  }
+
+  /* Interactive Diagram Panels */
+  .diagram-box {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--svg-bg);
+    padding: 16px;
+    margin: 16px 0;
+  }
+  .diagram-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .diagram-title {
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .btn-group {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: var(--text);
+    padding: 5px 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .tab-btn.active {
+    background: var(--primary);
+    color: #fff;
+    border-color: var(--primary);
+  }
+  .tab-btn:hover:not(.active) { border-color: var(--primary); }
+  .diagram-caption {
+    margin-top: 10px;
+    font-size: 13px;
+    color: var(--text-muted);
+    background: var(--bg-subtle);
+    padding: 10px 14px;
+    border-radius: 8px;
+  }
+  svg { width: 100%; height: auto; display: block; }
+  .svg-text { fill: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  .svg-mono { fill: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .svg-muted { fill: var(--text-muted); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  .svg-click { cursor: pointer; }
+
+  /* Code Blocks & Labs */
+  .lab-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin: 16px 0;
+    background: var(--bg-subtle);
+  }
+  .lab-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .lab-title {
+    font-weight: 700;
+    font-size: 15px;
+  }
+  .lab-tag {
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .tag-ro { background: var(--bg-ok); color: var(--ok); border: 1px solid var(--ok); }
+  .tag-rw { background: var(--bg-warn); color: var(--warn); border: 1px solid var(--warn); }
+  .code-wrap {
+    position: relative;
+    margin: 10px 0;
+  }
+  pre {
+    margin: 0;
+    background: var(--bg-code);
+    color: var(--text-code);
+    padding: 14px 16px;
+    padding-right: 76px;
+    border-radius: 9px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+  }
+  .copy-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: #334155; }
+  .expect-box {
+    font-size: 13px;
+    color: var(--text-muted);
+    background: var(--bg-card);
+    border: 1px dashed var(--border-strong);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-top: 8px;
+  }
+
+  .footer {
+    margin-top: 32px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .footer a {
+    color: var(--text-muted);
+    text-decoration: none;
+  }
+  .footer a:hover { color: var(--primary); }
+
+  @media (max-width: 720px) {
+    .topbar { padding: 10px 14px; }
+    .nav-links { display: none; }
+    .container { padding: 16px 12px 60px; }
+    section, .hero { padding: 18px 16px; }
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <a class="brand-home" href="/">LFN</a>
+      <span>Linux cgroup 实战教程</span>
+      <span class="badge">cgroup v2 交互图解</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#sec1">1. 核心本质</a>
+      <a href="#sec2">2. v1 vs v2</a>
+      <a href="#sec3">3. 逐层传播模拟器</a>
+      <a href="#sec4">4. 容器视角</a>
+      <a href="#sec5">5. 5 步实操</a>
+    </nav>
+    <button class="theme-btn" id="themeToggle" type="button">切换深色</button>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <h1>从零掌握 Linux cgroup v2（直通 Doris BE 生产场景）</h1>
+      <p>不讲玄学概念，直接拆解 Linux 内核在 <code>/sys/fs/cgroup</code> 里的真实文件机制、cgroup v2 的逐层授权规则、Docker 容器挂载关系，并提供 5 个可在任意 cgroup v2 Linux 主机直接执行的零风险实操实验。</p>
+      <div class="env-bar">
+        <span class="env-pill">日期: 2026-12-06</span>
+        <span class="env-pill">OS: Debian 12 (Linux 6.1)</span>
+        <span class="env-pill">模式: cgroup v2 (unified)</span>
+        <span class="env-pill">Docker: 28.x</span>
+        <span class="env-pill">场景: Apache Doris BE Workload Group</span>
+      </div>
+    </div>
+
+    <!-- Section 1 -->
+    <section id="sec1">
+      <h2><span class="sec-num">1</span>cgroup 到底是什么？</h2>
+      <p><strong>cgroup（Linux Control Groups）</strong>是 Linux 内核提供的一套<strong>按进程组限制、统计、隔离硬件资源（CPU、内存、磁盘 IO、进程数）的机制</strong>。它没有独立的命令行协议，而是通过内核虚拟文件系统 <code>cgroupfs</code> 挂载在 <code>/sys/fs/cgroup/</code> 下对外暴露：</p>
+      <ul>
+        <li><strong>创建一个目录</strong>（<code>mkdir /sys/fs/cgroup/demo</code>）= 在内核里创建一个新的控制组，内核会自动在目录内生成一组控制文件。</li>
+        <li><strong>向文件写入数值</strong>（如写 <code>cpu.max</code>）= 告诉内核该组进程的 CPU 上限。</li>
+        <li><strong>向 <code>cgroup.procs</code> 写入 PID</strong> = 把某个运行中的进程划归该组管理，之后该进程及其 fork 出的子进程都受该组配额约束。</li>
+        <li><strong>删除空目录</strong>（<code>rmdir</code>）= 销毁该控制组（要求组内没有存活进程）。</li>
+      </ul>
+
+      <div class="callout callout-warn">
+        <strong>为什么宿主机重启后 Doris 的 cgroup 目录会消失？</strong><br />
+        <code>/sys/fs/cgroup</code> 挂载的是内存型虚拟文件系统（<code>cgroup2</code>），并不落在硬盘上。宿主机一重启，内核重新初始化 <code>/sys/fs/cgroup</code>，之前手工或安装器建好的 <code>/sys/fs/cgroup/doris</code> 目录就会全部清零。因此在容器化部署 Apache Doris BE 时，需要把建目录与开启控制器的逻辑放进容器启动入口脚本（<code>start.sh</code>）里，确保宿主机重启后容器自启即可自动重建。
+      </div>
+    </section>
+
+    <!-- Section 2 -->
+    <section id="sec2">
+      <h2><span class="sec-num">2</span>cgroup v1 与 cgroup v2 的核心差异</h2>
+      <p>老系统（如 CentOS 7）默认是 <strong>cgroup v1</strong>，新系统（如 Debian 12 / Ubuntu 22.04+ / RHEL 9）默认是 <strong>cgroup v2</strong>。两者在目录结构上完全不同：</p>
+
+      <div class="diagram-box">
+        <div class="diagram-toolbar">
+          <span class="diagram-title">图 1：cgroup v1 与 cgroup v2 目录树对比（点击切换）</span>
+          <div class="btn-group">
+            <button class="tab-btn active" id="btnV2" type="button">cgroup v2（现代发行版默认）</button>
+            <button class="tab-btn" id="btnV1" type="button">cgroup v1（CentOS 7 等旧系统）</button>
+          </div>
+        </div>
+
+        <svg id="svgCompare" viewBox="0 0 880 300" role="img" aria-label="cgroup v1 vs v2 hierarchy">
+          <!-- Rendered by JS -->
+        </svg>
+
+        <div class="diagram-caption" id="compareCaption"></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>维度</th>
+            <th>cgroup v1</th>
+            <th>cgroup v2（Debian 12 / Ubuntu 22.04+）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>如何识别</td>
+            <td>存在 <code>/sys/fs/cgroup/cpu/</code> 子目录，无 <code>cgroup.controllers</code></td>
+            <td>存在 <code>/sys/fs/cgroup/cgroup.controllers</code> 文件</td>
+          </tr>
+          <tr>
+            <td>目录结构</td>
+            <td>每个资源控制器一棵独立的树（<code>cpu/</code>、<code>memory/</code> 分离）</td>
+            <td>全局唯一一棵统一目录树（unified hierarchy）</td>
+          </tr>
+          <tr>
+            <td>Doris BE 默认路径</td>
+            <td><code>/sys/fs/cgroup/cpu/doris</code></td>
+            <td><code>/sys/fs/cgroup/doris</code></td>
+          </tr>
+          <tr>
+            <td>CPU 限额文件</td>
+            <td><code>cpu.cfs_quota_us</code> + <code>cpu.cfs_period_us</code>（两个文件）</td>
+            <td><code>cpu.max</code>（单个文件，如 <code>50000 100000</code>）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 3 -->
+    <section id="sec3">
+      <h2><span class="sec-num">3</span>cgroup v2 的 4 个关键文件与“逐层授权”规则</h2>
+      <p>在 cgroup v2 中，只需要认识 4 个核心文件就能看懂 95% 的运维与代码逻辑：</p>
+      <table>
+        <thead>
+          <tr>
+            <th>文件名</th>
+            <th>读写属性</th>
+            <th>精确含义</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>cgroup.controllers</code></td>
+            <td>只读</td>
+            <td>列出<strong>本目录可用</strong>的控制器（由父目录的 <code>cgroup.subtree_control</code> 决定）。</td>
+          </tr>
+          <tr>
+            <td><code>cgroup.subtree_control</code></td>
+            <td>读写</td>
+            <td>控制本目录<strong>向下级子目录开放</strong>哪些控制器。写入 <code>+cpu</code> 后，其直接子目录的 <code>cgroup.controllers</code> 里才会出现 <code>cpu</code>，并自动生成 <code>cpu.max</code>。</td>
+          </tr>
+          <tr>
+            <td><code>cgroup.procs</code></td>
+            <td>读写</td>
+            <td>当前控制组内的进程 PID 列表。把 PID 写进去即可迁移进程。</td>
+          </tr>
+          <tr>
+            <td><code>cpu.max</code></td>
+            <td>读写</td>
+            <td>CPU 时间配额，格式 <code>$MAX $PERIOD</code>（微秒）。例如 <code>20000 100000</code> 表示每 100ms 周期内最多消耗 20ms CPU（即 0.2 核 / 20% 单核）；<code>max 100000</code> 表示不限制。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-info">
+        <strong>硬规则（No Internal Processes &amp; 逐层传播）：</strong><br />
+        某目录想要给子目录开启 <code>+cpu</code>（写 <code>subtree_control</code>），前提是<strong>它自己先从父目录拿到了 <code>cpu</code>（即自己的 <code>cgroup.controllers</code> 里有 <code>cpu</code>）</strong>。如果多级子目录中间跳过任何一层，最底层的 <code>doris/</code> 就不会生成 <code>cpu.max</code>。
+      </div>
+
+      <div class="diagram-box">
+        <div class="diagram-toolbar">
+          <span class="diagram-title">图 2：交互式 cgroup v2 逐层授权模拟器（点击各层按钮亲自复现 3 级目录常见坑）</span>
+          <div class="btn-group">
+            <button class="tab-btn" id="simBug" type="button">常见误区（仅开最底层父级）</button>
+            <button class="tab-btn" id="simFix" type="button">正确做法（自上而下逐层开）</button>
+            <button class="tab-btn" id="simReset" type="button">重置</button>
+          </div>
+        </div>
+
+        <svg id="svgSim" viewBox="0 0 880 340" role="img" aria-label="cgroup v2 subtree_control propagation simulator"></svg>
+
+        <div class="diagram-caption" id="simCaption"></div>
+      </div>
+    </section>
+
+    <!-- Section 4 -->
+    <section id="sec4">
+      <h2><span class="sec-num">4</span>Docker 容器里为什么需要 <code>--cgroupns=host</code> 和 <code>-v /sys/fs/cgroup</code>？</h2>
+      <p>默认情况下，Docker 会给每个容器分配一个隔离的 cgroup 命名空间（<code>--cgroupns=private</code>）。容器里看到的 <code>/sys/fs/cgroup</code> 只是它自己那一小块沙盒视图，而且通常是只读挂载，无法操作宿主机 <code>/sys/fs/cgroup/doris</code>。Doris BE 容器为了自己建目录并创建 Workload Group 子组，必须同时加 3 个参数：</p>
+
+      <div class="diagram-box">
+        <div class="diagram-toolbar">
+          <span class="diagram-title">图 3：默认容器 vs Doris BE cgroup 容器视角对比</span>
+          <div class="btn-group">
+            <button class="tab-btn active" id="btnDockDefault" type="button">默认容器（隔离）</button>
+            <button class="tab-btn" id="btnDockDoris" type="button">Doris BE 容器（宿主机直通）</button>
+          </div>
+        </div>
+
+        <svg id="svgDocker" viewBox="0 0 880 280" role="img" aria-label="Docker cgroup namespace comparison"></svg>
+
+        <div class="diagram-caption" id="dockerCaption"></div>
+      </div>
+
+      <ul>
+        <li><code>-v /sys/fs/cgroup:/sys/fs/cgroup:rw</code>：把宿主机的 cgroupfs 以可读写方式挂载进容器，解决<strong>文件可见性与建目录</strong>（<code>mkdir</code>）。</li>
+        <li><code>--cgroupns=host</code>：让容器进程复用宿主机的根 cgroup 命名空间（<code>/</code>），解决<strong>内核跨子树进程迁移权限</strong>（<code>nsdelegate</code>）与 <code>/proc/self/cgroup</code> 路径对齐。</li>
+        <li><code>--privileged=true</code>（且以 <code>root</code> 运行）：赋予容器写入宿主机 <code>/sys/fs/cgroup/cgroup.procs</code> 及 <code>subtree_control</code> 的内核权限。</li>
+      </ul>
+
+      <div class="callout callout-warn">
+        <strong>常见疑问：已经用 <code>-v /sys/fs/cgroup:/sys/fs/cgroup:rw</code> 把宿主机目录挂进去了，为什么还必须加 <code>--cgroupns=host</code>？</strong>
+        <ul style="margin-top: 8px; margin-bottom: 8px;">
+          <li><strong>挂载管“能不能看到文件”，命名空间管“内核允不允许迁移进程”</strong>：现代 cgroup v2 默认带 <code>nsdelegate</code> 挂载选项。Docker 默认 <code>--cgroupns=private</code> 会把容器进程的 cgroup 命名空间根锁在 <code>/system.slice/docker-&lt;id&gt;.scope</code>。即便挂载了宿主机根目录且给了 <code>--privileged=true</code>，容器里能 <code>mkdir /sys/fs/cgroup/doris</code>，但向其 <code>cgroup.procs</code> 写入 PID 时，内核发现目标不在当前命名空间子树内，会直接拒绝（<code>rc=1</code>）。加上 <code>--cgroupns=host</code> 后，命名空间根变为宿主机 <code>/</code>，迁移才会被内核放行。</li>
+          <li><strong><code>/proc/self/cgroup</code> 视角对齐</strong>：<code>private</code> 下容器内读 <code>/proc/self/cgroup</code> 返回相对私有根的 <code>0::/</code>，与 <code>-v</code> 挂进来的宿主机根路径不一致；加上 <code>--cgroupns=host</code> 后返回真实的 <code>0::/system.slice/docker-&lt;id&gt;.scope</code>，与挂载点完全对齐。</li>
+        </ul>
+        <p style="margin-bottom: 0;"><strong>一句话总结：</strong><code>-v</code> 只让容器能看到并创建宿主机目录，<code>--cgroupns=host</code> 才让内核允许 Doris BE 把进程/线程真正迁进 <code>/sys/fs/cgroup/doris</code>。</p>
+      </div>
+    </section>
+
+    <!-- Section 5 -->
+    <section id="sec5">
+      <h2><span class="sec-num">5</span>动手实操（5 个零风险实验）</h2>
+      <p>以下命令在任意 cgroup v2 的 Linux 主机（Debian 12 / Ubuntu 22.04+ + Docker）均可直接执行。实验仅操作以 <code>learn-</code> 开头的临时目录并自动清理，不会影响任何线上服务。</p>
+
+      <!-- Lab 1 -->
+      <div class="lab-card">
+        <div class="lab-header">
+          <span class="lab-title">实验 1：只读观察宿主机的 cgroup 状态与当前进程归属</span>
+          <span class="lab-tag tag-ro">纯只读 · 无需 root</span>
+        </div>
+        <p>确认当前主机是 cgroup v2，查看根控制器，以及你当前 SSH shell 进程在 cgroup 树中的位置：</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">复制</button>
+          <pre><code># 1. 确认挂载类型（能看到 cgroup2 即为 v2）
+mount | grep cgroup
+
+# 2. 查看根目录可用控制器 &amp; 已向子目录开放的控制器
+cat /sys/fs/cgroup/cgroup.controllers
+cat /sys/fs/cgroup/cgroup.subtree_control
+
+# 3. 查看当前 shell 进程属于哪个 cgroup
+cat /proc/$$/cgroup</code></pre>
+        </div>
+        <div class="expect-box">
+          <strong>预期观察：</strong>第 2 步两行都会输出类似 <code>cpuset cpu io memory hugetlb pids rdma misc</code>；第 3 步输出类似 <code>0::/user.slice/user-1000.slice/session-xx.scope</code>（<code>0::</code> 是 cgroup v2 统一树的标志）。
+        </div>
+      </div>
+
+      <!-- Lab 2 -->
+      <div class="lab-card">
+        <div class="lab-header">
+          <span class="lab-title">实验 2：亲手建一个 cgroup，把 100% 满载进程强行限速到 20% CPU</span>
+          <span class="lab-tag tag-rw">需要写 cgroup · 自动清理</span>
+        </div>
+        <p>用一条一次性容器（或直接 <code>sudo bash</code>）在宿主机 <code>/sys/fs/cgroup/learn-cpu</code> 建组，把一个死循环进程 <code>yes &gt; /dev/null</code> 塞进去，然后实时看它的 CPU 占用被内核强行压到 20%：</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">复制</button>
+          <pre><code>docker run --rm --privileged=true --cgroupns=host \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  debian:12 bash -c '
+  set -e
+  CG=/sys/fs/cgroup/learn-cpu
+  mkdir -p "$CG"
+
+  # 设置 CPU 配额：每 100000us (100ms) 最多允许运行 20000us (20ms) = 20% 单核
+  echo "20000 100000" &gt; "$CG/cpu.max"
+  echo "=== 已写入 cpu.max ==="
+  cat "$CG/cpu.max"
+
+  # 启动一个吃满单核的后台进程，并把它的 PID 写进 cgroup.procs
+  yes &gt; /dev/null &amp;
+  PID=$!
+  echo "$PID" &gt; "$CG/cgroup.procs"
+  echo "=== 已将 PID=$PID 迁入 $CG，等待 3 秒观察内核限流统计 ==="
+  sleep 3
+
+  # 查看内核记录的 CPU 消耗与被限流次数
+  cat "$CG/cpu.stat"
+
+  # 清理：先杀进程，等进程退出后再删 cgroup 目录
+  kill "$PID" 2&gt;/dev/null || true
+  wait "$PID" 2&gt;/dev/null || true
+  rmdir "$CG"
+  echo "=== 清理完成 ==="
+'</code></pre>
+        </div>
+        <div class="expect-box">
+          <strong>预期观察：</strong><code>cpu.stat</code> 里会出现 <code>usage_usec</code> 约 <code>600000</code>（3 秒 × 20% = 0.6 秒 CPU 时间），并且 <code>nr_throttled</code> 约为 <code>30</code>（每 100ms 被内核暂停一次，3 秒约限流 30 次）。这就是 cgroup CPU 限制在内核里的真实效果。
+        </div>
+      </div>
+
+      <!-- Lab 3 -->
+      <div class="lab-card">
+        <div class="lab-header">
+          <span class="lab-title">实验 3：亲手复现 3 级目录逐层授权失败与修复</span>
+          <span class="lab-tag tag-rw">需要写 cgroup · 自动清理</span>
+        </div>
+        <p>直观对比“只给最底层父目录开 <code>+cpu</code>（失败）”和“自上而下逐层开 <code>+cpu</code>（成功）”：</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">复制</button>
+          <pre><code>docker run --rm --privileged=true --cgroupns=host \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  debian:12 bash -c '
+  L1=/sys/fs/cgroup/learn-l1
+  L2=$L1/l2
+  LEAF=$L2/doris
+  mkdir -p "$LEAF"
+
+  echo "=== Step A: 仅给直接父级 l2 写 +cpu（常见误区）==="
+  echo "l2/cgroup.controllers 当前为空: [$(cat "$L2/cgroup.controllers")]"
+  echo +cpu &gt; "$L2/cgroup.subtree_control" 2&gt;&amp;1 || echo "写入失败（因为 l2 自己还没有 cpu 控制器）"
+  echo "leaf 存在 cpu.max? $([ -f "$LEAF/cpu.max" ] &amp;&amp; echo YES || echo NO)"
+
+  echo ""
+  echo "=== Step B: 自上而下逐层开启 l1 -&gt; l2（正确做法）==="
+  echo +cpu &gt; "$L1/cgroup.subtree_control"
+  echo "l2/cgroup.controllers 现在有了: [$(cat "$L2/cgroup.controllers")]"
+  echo +cpu &gt; "$L2/cgroup.subtree_control"
+  echo "leaf 存在 cpu.max? $([ -f "$LEAF/cpu.max" ] &amp;&amp; echo YES || echo NO)"
+  cat "$LEAF/cpu.max"
+
+  # 清理（必须从最底层往上删）
+  rmdir "$LEAF" "$L2" "$L1"
+  echo "=== 清理完成 ==="
+'</code></pre>
+        </div>
+        <div class="expect-box">
+          <strong>预期观察：</strong>Step A 报错 <code>No such file or directory</code>（cgroup2 对无效控制器的标准 errno）且 <code>cpu.max</code> 为 <code>NO</code>；Step B 先给 <code>l1</code> 写 <code>+cpu</code> 后，<code>l2</code> 立刻获得 <code>cpu</code>，再给 <code>l2</code> 写 <code>+cpu</code>，最底层 <code>doris/cpu.max</code> 立刻出现（内容 <code>max 100000</code>）。
+        </div>
+      </div>
+
+      <!-- Lab 4 -->
+      <div class="lab-card">
+        <div class="lab-header">
+          <span class="lab-title">实验 4：实测对比只挂 <code>-v</code> 与加 <code>--cgroupns=host</code> 的进程迁移行为</span>
+          <span class="lab-tag tag-rw">验证 nsdelegate · 自动清理</span>
+        </div>
+        <p>亲眼验证为什么只有 <code>-v /sys/fs/cgroup:/sys/fs/cgroup:rw --privileged=true</code> 还不够，必须加上 <code>--cgroupns=host</code> 才能往宿主机子组迁入进程：</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">复制</button>
+          <pre><code>echo "=== 1) 只挂 -v + --privileged（默认 --cgroupns=private）==="
+docker run --rm --privileged=true -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  debian:12 bash -c '
+  echo "/proc/self/cgroup = $(cat /proc/self/cgroup)"
+  mkdir -p /sys/fs/cgroup/learn-ns
+  echo $$ &gt; /sys/fs/cgroup/learn-ns/cgroup.procs 2&gt;&amp;1 &amp;&amp; echo "迁移 SUCCESS" || echo "迁移 FAILED (rc=$?)"
+  rmdir /sys/fs/cgroup/learn-ns 2&gt;/dev/null || true
+'
+
+echo ""
+echo "=== 2) 加上 --cgroupns=host ==="
+docker run --rm --privileged=true --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  debian:12 bash -c '
+  echo "/proc/self/cgroup = $(cat /proc/self/cgroup)"
+  mkdir -p /sys/fs/cgroup/learn-ns
+  echo $$ &gt; /sys/fs/cgroup/learn-ns/cgroup.procs 2&gt;&amp;1 &amp;&amp; echo "迁移 SUCCESS" || echo "迁移 FAILED (rc=$?)"
+  echo "迁移后 /proc/self/cgroup = $(cat /proc/self/cgroup)"
+'
+docker run --rm --privileged=true --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  debian:12 bash -c 'rmdir /sys/fs/cgroup/learn-ns 2&gt;/dev/null || true'</code></pre>
+        </div>
+        <div class="expect-box">
+          <strong>预期观察：</strong>第 1 组 <code>/proc/self/cgroup</code> 显示 <code>0::/</code>，虽然 <code>mkdir</code> 成功，但写入 <code>cgroup.procs</code> 返回 <code>迁移 FAILED (rc=1)</code>；第 2 组 <code>/proc/self/cgroup</code> 显示真实路径 <code>0::/system.slice/docker-xxx.scope</code>，写入 <code>cgroup.procs</code> 返回 <code>迁移 SUCCESS</code>，迁移后变为 <code>0::/learn-ns</code>。
+        </div>
+      </div>
+
+      <!-- Lab 5 -->
+      <div class="lab-card">
+        <div class="lab-header">
+          <span class="lab-title">实验 5：安全核对清理状态</span>
+          <span class="lab-tag tag-ro">收尾检查</span>
+        </div>
+        <p>确认宿主机上没有任何残留的 <code>learn-*</code> 测试目录：</p>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button">复制</button>
+          <pre><code>ls -ld /sys/fs/cgroup/learn-* 2&gt;/dev/null || echo "干净：无任何残留测试目录"</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>© 2026 LFN · 原生 SVG 交互图解</span>
+      <div style="display:flex;gap:18px;">
+        <a href="/">返回首页</a>
+        <a href="/archives/">文章归档</a>
+        <a href="#top" onclick="window.scrollTo({top:0,behavior:'smooth'});return false;">回到顶部 ↑</a>
+      </div>
+    </footer>
+  </main>
+
+<script>
+(function() {
+  // 1. Theme handling (respects saved preference + OS preference + manual toggle)
+  const root = document.documentElement;
+  const themeBtn = document.getElementById('themeToggle');
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem('lfn-theme'); } catch (e) {}
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  let currentTheme = savedTheme ? savedTheme : (prefersDark ? 'dark' : 'light');
+  function applyTheme(t) {
+    currentTheme = t;
+    root.setAttribute('data-theme', t);
+    themeBtn.textContent = t === 'dark' ? '切换浅色' : '切换深色';
+    try { localStorage.setItem('lfn-theme', t); } catch (e) {}
+  }
+  applyTheme(currentTheme);
+  themeBtn.addEventListener('click', () => applyTheme(currentTheme === 'dark' ? 'light' : 'dark'));
+
+  // 2. Copy buttons
+  document.querySelectorAll('.copy-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const code = btn.parentElement.querySelector('code').textContent;
+      navigator.clipboard.writeText(code).then(() => {
+        const old = btn.textContent;
+        btn.textContent = '已复制';
+        setTimeout(() => { btn.textContent = old; }, 1400);
+      });
+    });
+  });
+
+  // Helper to build SVG elements
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, attrs, text) {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // 3. Diagram 1: v1 vs v2
+  const svgCompare = document.getElementById('svgCompare');
+  const compareCaption = document.getElementById('compareCaption');
+  const btnV2 = document.getElementById('btnV2');
+  const btnV1 = document.getElementById('btnV1');
+
+  function renderCompare(mode) {
+    svgCompare.innerHTML = '';
+    btnV2.classList.toggle('active', mode === 'v2');
+    btnV1.classList.toggle('active', mode === 'v1');
+
+    if (mode === 'v2') {
+      const nodes = [
+        { x: 310, y: 20, w: 260, h: 52, title: '/sys/fs/cgroup/', sub: '唯一统一根（含 cgroup.controllers）', fill: 'var(--svg-node-active)', stroke: 'var(--primary)' },
+        { x: 60, y: 125, w: 210, h: 56, title: 'system.slice/', sub: '系统服务（dockerd 等）', fill: 'var(--svg-node)', stroke: 'var(--border-strong)' },
+        { x: 335, y: 125, w: 210, h: 56, title: 'user.slice/', sub: 'SSH 登录会话进程', fill: 'var(--svg-node)', stroke: 'var(--border-strong)' },
+        { x: 605, y: 125, w: 235, h: 66, title: 'doris/', sub: 'Doris BE 根目录（cpu.max + cgroup.procs）', fill: 'var(--svg-node-ok)', stroke: 'var(--ok)' },
+        { x: 605, y: 226, w: 235, h: 52, title: 'doris/normal/', sub: 'BE Workload Group 自动建的子组', fill: 'var(--svg-node-ok)', stroke: 'var(--ok)' }
+      ];
+      [[440, 72, 165, 125], [440, 72, 440, 125], [440, 72, 722, 125], [722, 191, 722, 226]].forEach(([x1, y1, x2, y2]) => {
+        svgCompare.appendChild(el('line', { x1, y1, x2, y2, stroke: 'var(--svg-line)', 'stroke-width': 2 }));
+      });
+      nodes.forEach(n => {
+        svgCompare.appendChild(el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, rx: 10, fill: n.fill, stroke: n.stroke, 'stroke-width': 2 }));
+        svgCompare.appendChild(el('text', { x: n.x + n.w / 2, y: n.y + 23, 'text-anchor': 'middle', 'font-size': 13.5, 'font-weight': 700, class: 'svg-mono' }, n.title));
+        svgCompare.appendChild(el('text', { x: n.x + n.w / 2, y: n.y + 43, 'text-anchor': 'middle', 'font-size': 11.5, class: 'svg-muted' }, n.sub));
+      });
+      compareCaption.innerHTML = '<strong>cgroup v2（现代发行版默认）：</strong>所有资源控制器（cpu、memory、io）共享同一棵目录树，因此 Doris BE 默认路径直接是 <code>/sys/fs/cgroup/doris</code>，不存在 <code>/cpu/</code> 这一层。';
+    } else {
+      const nodes = [
+        { x: 320, y: 16, w: 240, h: 46, title: '/sys/fs/cgroup/', sub: '按控制器拆成多棵独立的树', fill: 'var(--svg-node-active)', stroke: 'var(--primary)' },
+        { x: 60, y: 112, w: 230, h: 52, title: 'cpu/', sub: 'CPU 专用控制器树', fill: 'var(--svg-node-ok)', stroke: 'var(--ok)' },
+        { x: 325, y: 112, w: 230, h: 52, title: 'memory/', sub: '内存专用控制器树', fill: 'var(--svg-node)', stroke: 'var(--border-strong)' },
+        { x: 590, y: 112, w: 230, h: 52, title: 'blkio / pids / ...', sub: '其他资源各自的目录树', fill: 'var(--svg-node)', stroke: 'var(--border-strong)' },
+        { x: 60, y: 208, w: 230, h: 66, title: 'cpu/doris/', sub: 'cpu.cfs_quota_us + cpu.cfs_period_us', fill: 'var(--svg-node-ok)', stroke: 'var(--ok)' }
+      ];
+      [[440, 62, 175, 112], [440, 62, 440, 112], [440, 62, 705, 112], [175, 164, 175, 208]].forEach(([x1, y1, x2, y2]) => {
+        svgCompare.appendChild(el('line', { x1, y1, x2, y2, stroke: 'var(--svg-line)', 'stroke-width': 2 }));
+      });
+      nodes.forEach(n => {
+        svgCompare.appendChild(el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, rx: 10, fill: n.fill, stroke: n.stroke, 'stroke-width': 2 }));
+        svgCompare.appendChild(el('text', { x: n.x + n.w / 2, y: n.y + 23, 'text-anchor': 'middle', 'font-size': 13.5, 'font-weight': 700, class: 'svg-mono' }, n.title));
+        svgCompare.appendChild(el('text', { x: n.x + n.w / 2, y: n.y + 43, 'text-anchor': 'middle', 'font-size': 11.5, class: 'svg-muted' }, n.sub));
+      });
+      compareCaption.innerHTML = '<strong>cgroup v1（老系统）：</strong>CPU 控制器挂在单独的 <code>/sys/fs/cgroup/cpu/</code> 目录下，因此 Doris BE 必须放在 <code>/sys/fs/cgroup/cpu/doris</code>。这也是启动脚本需要自动检测 v1/v2 并做路径映射的原因。';
+    }
+  }
+  btnV2.addEventListener('click', () => renderCompare('v2'));
+  btnV1.addEventListener('click', () => renderCompare('v1'));
+  renderCompare('v2');
+
+  // 4. Diagram 2: Interactive cgroup v2 propagation simulator
+  const svgSim = document.getElementById('svgSim');
+  const simCaption = document.getElementById('simCaption');
+  const state = { l1Sub: false, l2Sub: false, lastMsg: '点击下方任意一层的【写入 +cpu】按钮，或点击上方快捷预设，观察控制器如何向下传递。' };
+
+  function renderSim() {
+    svgSim.innerHTML = '';
+    const l1HasCpu = true;
+    const l2HasCpu = state.l1Sub;
+    const leafHasCpu = state.l1Sub && state.l2Sub;
+
+    const layers = [
+      {
+        y: 14, path: '/sys/fs/cgroup',
+        ctrl: 'cpu memory io ...',
+        sub: '+cpu（宿主机 systemd 默认已开启）',
+        ok: true, clickable: false
+      },
+      {
+        y: 96, path: '/sys/fs/cgroup/learn-l1',
+        ctrl: l1HasCpu ? 'cpu（继承自上层）' : '空',
+        sub: state.l1Sub ? '+cpu（已向 l2 开放）' : '空（未开放给下层）',
+        ok: state.l1Sub, clickable: true, key: 'l1'
+      },
+      {
+        y: 178, path: '/sys/fs/cgroup/learn-l1/l2',
+        ctrl: l2HasCpu ? 'cpu（继承自 learn-l1）' : '空（上层未开放）',
+        sub: (l2HasCpu && state.l2Sub) ? '+cpu（已向 doris 开放）' : '空（未开放给下层）',
+        ok: l2HasCpu && state.l2Sub, clickable: true, key: 'l2'
+      },
+      {
+        y: 260, path: '/sys/fs/cgroup/learn-l1/l2/doris',
+        ctrl: leafHasCpu ? 'cpu.max = max 100000（就绪，Doris BE 可用）' : '缺少 cpu.max（Doris BE 启动失败）',
+        sub: '',
+        ok: leafHasCpu, clickable: false, isLeaf: true
+      }
+    ];
+
+    for (let i = 0; i < 3; i++) {
+      const y1 = layers[i].y + 62;
+      const y2 = layers[i + 1].y;
+      const activeEdge = (i === 0) || (i === 1 && state.l1Sub) || (i === 2 && leafHasCpu);
+      svgSim.appendChild(el('line', {
+        x1: 310, y1, x2: 310, y2,
+        stroke: activeEdge ? 'var(--ok)' : 'var(--svg-line)',
+        'stroke-width': activeEdge ? 3 : 2,
+        'stroke-dasharray': activeEdge ? '' : '5,4'
+      }));
+    }
+
+    layers.forEach(l => {
+      let fill = 'var(--svg-node)';
+      let stroke = 'var(--border-strong)';
+      if (l.isLeaf) {
+        fill = l.ok ? 'var(--svg-node-ok)' : 'var(--svg-node-err)';
+        stroke = l.ok ? 'var(--ok)' : 'var(--err)';
+      } else if (l.ok) {
+        fill = 'var(--svg-node-ok)';
+        stroke = 'var(--ok)';
+      }
+
+      svgSim.appendChild(el('rect', { x: 30, y: l.y, width: 610, height: 62, rx: 10, fill, stroke, 'stroke-width': 2 }));
+      svgSim.appendChild(el('text', { x: 48, y: l.y + 23, 'font-size': 13.5, 'font-weight': 700, class: 'svg-mono' }, l.path));
+      if (l.isLeaf) {
+        svgSim.appendChild(el('text', { x: 48, y: l.y + 46, 'font-size': 12.5, 'font-weight': 600, fill: l.ok ? 'var(--ok)' : 'var(--err)' }, l.ctrl));
+      } else {
+        svgSim.appendChild(el('text', { x: 48, y: l.y + 45, 'font-size': 12, class: 'svg-muted' }, `controllers: [${l.ctrl}]   |   subtree_control: [${l.sub}]`));
+      }
+
+      if (l.clickable) {
+        const g = el('g', { class: 'svg-click' });
+        const enabled = l.key === 'l1' ? state.l1Sub : (l2HasCpu && state.l2Sub);
+        g.appendChild(el('rect', {
+          x: 660, y: l.y + 11, width: 190, height: 40, rx: 8,
+          fill: enabled ? 'var(--ok)' : 'var(--primary)'
+        }));
+        g.appendChild(el('text', {
+          x: 755, y: l.y + 36, 'text-anchor': 'middle', fill: '#fff', 'font-size': 12.5, 'font-weight': 700
+        }, enabled ? `已开启 ${l.key} +cpu（点此关闭）` : `向 ${l.key} 写入 +cpu`));
+        g.addEventListener('click', () => {
+          if (l.key === 'l1') {
+            state.l1Sub = !state.l1Sub;
+            if (!state.l1Sub) state.l2Sub = false;
+            state.lastMsg = state.l1Sub
+              ? '已向 learn-l1/cgroup.subtree_control 写入 +cpu：现在 l2 继承到了 cpu 控制器，可以继续给 l2 开启 +cpu。'
+              : '已关闭 learn-l1 的 +cpu：下级 l2 失去 cpu 控制器，doris/cpu.max 随之消失。';
+          } else {
+            if (!l2HasCpu) {
+              state.lastMsg = '写入失败！l2/cgroup.controllers 目前为空（因为上层 learn-l1 还没给它开放 +cpu），内核直接拒绝写入 l2/cgroup.subtree_control。这就是 3 级目录只给直接父级写 +cpu 会翻车的原因。';
+            } else {
+              state.l2Sub = !state.l2Sub;
+              state.lastMsg = state.l2Sub
+                ? '成功！l2 已向 doris 开放 +cpu，内核自动在 /sys/fs/cgroup/learn-l1/l2/doris 下生成了 cpu.max 文件。'
+                : '已关闭 l2 的 +cpu：最底层 doris/cpu.max 消失。';
+            }
+          }
+          renderSim();
+        });
+        svgSim.appendChild(g);
+      }
+    });
+
+    simCaption.textContent = state.lastMsg;
+  }
+
+  document.getElementById('simBug').addEventListener('click', () => {
+    state.l1Sub = false;
+    state.l2Sub = false;
+    state.lastMsg = '常见误区：跳过了 learn-l1，直接尝试向 l2/cgroup.subtree_control 写 +cpu -> 被内核拒绝，最底层 doris/cpu.max 缺失，初始化失败！';
+    renderSim();
+  });
+  document.getElementById('simFix').addEventListener('click', () => {
+    state.l1Sub = true;
+    state.l2Sub = true;
+    state.lastMsg = '正确做法：从根向下逐级写入，先向 learn-l1 写 +cpu，再向 l2 写 +cpu -> 逐层传递成功，doris/cpu.max 正常生成！';
+    renderSim();
+  });
+  document.getElementById('simReset').addEventListener('click', () => {
+    state.l1Sub = false;
+    state.l2Sub = false;
+    state.lastMsg = '已重置。可以依次点击 learn-l1、l2 的按钮观察传递过程。';
+    renderSim();
+  });
+  renderSim();
+
+  // 5. Diagram 3: Docker cgroupns comparison
+  const svgDocker = document.getElementById('svgDocker');
+  const dockerCaption = document.getElementById('dockerCaption');
+  const btnDockDefault = document.getElementById('btnDockDefault');
+  const btnDockDoris = document.getElementById('btnDockDoris');
+
+  function renderDocker(mode) {
+    svgDocker.innerHTML = '';
+    btnDockDefault.classList.toggle('active', mode === 'default');
+    btnDockDoris.classList.toggle('active', mode === 'doris');
+
+    // Host box
+    svgDocker.appendChild(el('rect', { x: 24, y: 20, width: 360, height: 240, rx: 12, fill: 'var(--svg-node)', stroke: 'var(--border-strong)', 'stroke-width': 2 }));
+    svgDocker.appendChild(el('text', { x: 44, y: 48, 'font-size': 14, 'font-weight': 700, class: 'svg-text' }, 'Linux 宿主机（cgroup v2）'));
+    svgDocker.appendChild(el('rect', { x: 44, y: 66, width: 320, height: 48, rx: 8, fill: 'var(--svg-node-active)', stroke: 'var(--primary)', 'stroke-width': 1.5 }));
+    svgDocker.appendChild(el('text', { x: 60, y: 88, 'font-size': 12.5, 'font-weight': 700, class: 'svg-mono' }, '/sys/fs/cgroup/'));
+    svgDocker.appendChild(el('text', { x: 60, y: 105, 'font-size': 11.5, class: 'svg-muted' }, '├─ system.slice/docker-<id>.scope'));
+
+    svgDocker.appendChild(el('rect', { x: 44, y: 132, width: 320, height: 52, rx: 8, fill: mode === 'doris' ? 'var(--svg-node-ok)' : 'var(--svg-node)', stroke: mode === 'doris' ? 'var(--ok)' : 'var(--border-strong)', 'stroke-width': 1.5 }));
+    svgDocker.appendChild(el('text', { x: 60, y: 155, 'font-size': 12.5, 'font-weight': 700, class: 'svg-mono' }, '/sys/fs/cgroup/doris/'));
+    svgDocker.appendChild(el('text', { x: 60, y: 173, 'font-size': 11.5, class: 'svg-muted' }, 'Doris BE 目标控制组目录（重启后清空）'));
+
+    svgDocker.appendChild(el('text', { x: 44, y: 222, 'font-size': 12, class: 'svg-muted' }, '容器进程 PID 真实位于宿主机内核中'));
+
+    // Container box
+    svgDocker.appendChild(el('rect', { x: 490, y: 20, width: 366, height: 240, rx: 12, fill: 'var(--svg-node)', stroke: mode === 'doris' ? 'var(--ok)' : 'var(--warn)', 'stroke-width': 2 }));
+    svgDocker.appendChild(el('text', { x: 510, y: 48, 'font-size': 14, 'font-weight': 700, class: 'svg-text' }, mode === 'doris' ? 'Doris BE 容器（host cgroupns）' : '默认容器（private cgroupns）'));
+
+    if (mode === 'default') {
+      svgDocker.appendChild(el('rect', { x: 510, y: 74, width: 326, height: 74, rx: 8, fill: 'var(--svg-node-err)', stroke: 'var(--err)', 'stroke-width': 1.5 }));
+      svgDocker.appendChild(el('text', { x: 526, y: 98, 'font-size': 12.5, 'font-weight': 700, class: 'svg-mono' }, '/sys/fs/cgroup/（只读沙盒根）'));
+      svgDocker.appendChild(el('text', { x: 526, y: 118, 'font-size': 11.5, class: 'svg-muted' }, '实际只映射到 docker-<id>.scope'));
+      svgDocker.appendChild(el('text', { x: 526, y: 136, 'font-size': 11.5, fill: 'var(--err)' }, '✗ 看不到也建不了宿主机 /sys/fs/cgroup/doris'));
+
+      svgDocker.appendChild(el('line', { x1: 384, y1: 158, x2: 490, y2: 112, stroke: 'var(--err)', 'stroke-width': 2, 'stroke-dasharray': '6,4' }));
+      svgDocker.appendChild(el('rect', { x: 403, y: 102, width: 68, height: 22, rx: 6, fill: 'var(--svg-bg)', stroke: 'var(--err)', 'stroke-width': 1 }));
+      svgDocker.appendChild(el('text', { x: 437, y: 117, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: 'var(--err)' }, '隔离阻断'));
+
+      dockerCaption.innerHTML = '<strong>默认容器：</strong>Docker 启用 <code>--cgroupns=private</code> 并只读挂载，容器内无法访问宿主机 <code>/sys/fs/cgroup/doris</code>，Doris BE 无法创建 Workload Group。';
+    } else {
+      svgDocker.appendChild(el('rect', { x: 510, y: 74, width: 326, height: 84, rx: 8, fill: 'var(--svg-node-ok)', stroke: 'var(--ok)', 'stroke-width': 1.5 }));
+      svgDocker.appendChild(el('text', { x: 526, y: 98, 'font-size': 12.5, 'font-weight': 700, class: 'svg-mono' }, '/sys/fs/cgroup/（读写直通宿主机）'));
+      svgDocker.appendChild(el('text', { x: 526, y: 118, 'font-size': 11.5, class: 'svg-muted' }, '✓ 入口脚本自动 mkdir /sys/fs/cgroup/doris'));
+      svgDocker.appendChild(el('text', { x: 526, y: 136, 'font-size': 11.5, class: 'svg-muted' }, '✓ 自动逐层写入 +cpu 生成 cpu.max'));
+      svgDocker.appendChild(el('text', { x: 526, y: 152, 'font-size': 11.5, fill: 'var(--ok)' }, '✓ BE 进程可自由创建子组并迁移线程'));
+
+      svgDocker.appendChild(el('line', { x1: 364, y1: 158, x2: 510, y2: 116, stroke: 'var(--ok)', 'stroke-width': 3 }));
+      svgDocker.appendChild(el('rect', { x: 399, y: 103, width: 76, height: 22, rx: 6, fill: 'var(--svg-bg)', stroke: 'var(--ok)', 'stroke-width': 1 }));
+      svgDocker.appendChild(el('text', { x: 437, y: 118, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: 'var(--ok)' }, 'rw + host'));
+
+      dockerCaption.innerHTML = '<strong>Doris BE 容器：</strong>通过 <code>--privileged=true -v /sys/fs/cgroup:/sys/fs/cgroup:rw --cgroupns=host</code>，容器内看到的 <code>/sys/fs/cgroup</code> 与宿主机完全一致，宿主机重启后容器自启即可自动重建目录。';
+    }
+  }
+  btnDockDefault.addEventListener('click', () => renderDocker('default'));
+  btnDockDoris.addEventListener('click', () => renderDocker('doris'));
+  renderDocker('default');
+})();
+</script>
+</body>
+</html>
