@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta name="description" content="不靠模糊类比，从 Linux Block 层 blk-mq 多队列、bio 与 request、hctx 2×64 槽位到 NVMe/virtio-blk 驱动层 SQ/CQ 与硬件通道，配 2 张原生交互式原理图，彻底讲透 await、avgqu-sz、%util、wa 与 D 状态 wchan。" />
-<title>看懂 Linux 磁盘 IO：blk-mq 多队列、Tag 槽位与 %util 陷阱 | LFN</title>
+<meta name="description" content="从一次高负载排障留下的几个具体疑问出发，顺着 Linux blk-mq 多队列、bio 与 request 槽位、NVMe/virtio-blk 驱动队列一直讲到 await、avgqu-sz、%util、wa 与 D 状态 wchan。" />
+<title>从一次高负载排障聊开：Linux 块 IO、blk-mq 多队列与 %util | LFN</title>
 <link rel="icon" href="/favicon.ico" />
 <style>
   :root {
@@ -515,34 +515,34 @@
   <article id="top">
     <div class="measure">
       <div class="kicker">2026-12-08 · Linux Kernel &amp; Storage I/O</div>
-      <h1>看懂 Linux 磁盘 IO：<code>blk-mq</code> 多队列、Tag 槽位与 <code>%util</code> 陷阱</h1>
+      <h1>从一次高负载排障聊开：Linux 块 IO、<code>blk-mq</code> 多队列与 <code>%util</code></h1>
       <p class="deck">
-        这篇文章不是从教科书目录开始的，而是从前一天排查一台 Load 飙到 90 的机器后，一连串没放过的追问一路聊出来的。
+        前一篇排查完那台 Load 飙到 90 的机器之后，案子虽然结了，但当时顺手截下来的一组磁盘指标，越看越觉得有意思。
       </p>
 
       <p>
-        前一篇复盘里，那台 8 核机器因为 0 Swap 下的 Page Cache 抖动，大量线程卡在 <code>D</code> 状态（<code>wchan</code> 显示 <code>blk_mq_get_tag</code>），而 <code>iostat -xz 1</code> 甩出了这样一组让人疑惑的数字：数据盘读 IOPS 达到 <code>4,714 r/s</code>、<code>avgqu-sz = 11.91</code>、<code>await = 2.46 ms</code>，但 <strong><code>%util</code> 却只有 <code>57.2%</code></strong>。
+        如果你看过上一篇复盘，可能还有印象：那台 8 核机器因为没有开 Swap，内存吃紧后触发了反复的 Page Cache 抖动，大量线程卡在 <code>D</code> 状态（<code>wchan</code> 显示停在 <code>blk_mq_get_tag</code>）。但当时我们顺手敲了一次 <code>iostat -xz 1</code>，看到的数据盘读数却有点反直觉——读 IOPS 已经到了 <code>4,714 r/s</code>，平均队列深度 <code>avgqu-sz</code> 有 <code>11.91</code>，单次耗时 <code>await</code> 是 <code>2.46 ms</code>，可 <strong><code>%util</code> 却只有 <code>57.2%</code></strong>。
       </p>
       <p>
-        复盘结束后，顺着这几个数字往下刨根问底，五个很自然的问题一个接一个冒了出来：
+        按以往的直觉，盘都把线程卡成 <code>D</code> 状态了，<code>%util</code> 怎么也该接近 100% 才对，怎么才刚过一半？顺着这个疑惑往下问，一连串问题就自然而然地冒了出来：
       </p>
       <ol>
-        <li><code>avgqu-sz</code> 和 <code>await</code> 到底是怎么算出来的？</li>
-        <li><code>top</code> 里那个百分比不也是 <code>await</code> 吗？（其实那是 <code>wa</code>，完全是两个视角）</li>
-        <li>为什么 <code>%util</code> 才 57%，队列却已经深到 11.91？“多队列磁盘”到底长什么样？</li>
-        <li>Linux 块层里的 <code>bio</code> 和 <code>request</code> 谁占槽位？<code>hctx</code> 的 <code>2×64</code> 个 Tag 和驱动层的 <code>SQ</code> 队列怎么对应？</li>
-        <li>所以线程卡在 <code>D</code> 状态，就是拿着 <code>bio</code> 拿不到 <code>request</code> 槽位挂起了吗？</li>
+        <li><code>avgqu-sz</code> 和 <code>await</code> 这两个数，内核到底是怎么统计出来的？</li>
+        <li>平时在 <code>top</code> 里看到的那个百分比，是不是跟 <code>await</code> 是一回事？（其实那个叫 <code>wa</code>，统计视角完全不同）</li>
+        <li>为什么 <code>%util</code> 才 57%，队列深度却已经到了 11.91？大家常说的“多队列磁盘”，在内核里到底是怎么排队的？</li>
+        <li>块层里的 <code>bio</code> 和 <code>request</code> 分别是什么角色？常看到的 <code>hctx</code> 槽位和驱动层的 <code>SQ</code> 队列，是怎么一一对上的？</li>
+        <li>既然如此，线程卡在 <code>D</code> 状态，是不是就是拿着要提交的 IO 请求，却抢不到空槽位只好先挂起？</li>
       </ol>
       <p>
-        把这五个问题顺着 Linux Block 层、设备驱动层和硬件层一路画通，磁盘 IO 那些平时模棱两可的指标就全对上号了。先给三条可直接带走的结论，下面再展开两张交互图与细节。
+        后来顺着 Linux 的 Block 层、设备驱动层一路画到硬件队列，这五个问题全都串了起来。为了方便阅读，下面先把这篇文章里最核心的三件事用大白话交代一下，后面再配两张可以动手拖动的原理图，一层一层慢慢拆开看。
       </p>
 
       <div class="verdict">
-        <div class="verdict-label">核心结论（先说结果）</div>
+        <div class="verdict-label">读之前可以先记住的三件事</div>
         <ol>
-          <li><strong>看磁盘忙不忙，不要只看 <code>%util</code></strong>：现代 NVMe SSD 与云盘支持多队列并发，<code>%util</code> 只统计“至少有 1 个请求在途的时间占比”。高并发突发时 <code>%util</code> 可能只有 50%，但队列深度已经打满；低并发串行时 <code>%util</code> 100%，但磁盘 7/8 的并发通道都在空转。必须联合看 <strong><code>await</code>（单次耗时 ms）+ <code>avgqu-sz</code>（平均在途队列深度）</strong>。</li>
-          <li><strong><code>bio</code> 与 <code>request</code> 的槽位关系</strong>：文件系统提交的是 <code>bio</code>；进入 <code>blk-mq</code> 后先入 Per-CPU 软件队列 <code>ctx</code>，再向绑定的硬件派发队列 <code>hctx</code> 申请一个空闲 <code>request</code> Tag（与驱动层 SQ 命令槽位 <code>cid</code> <strong>1:1 对应</strong>）。Tag 全被占满时，新来的线程直接挂起在 <code>blk_mq_get_tag</code> 进入 <code>D</code> 状态。</li>
-          <li><strong><code>top</code> 的 <code>wa</code> 与 <code>iostat</code> 的 <code>await</code> 不是一回事</strong>：<code>wa</code>（<code>%iowait</code>）是 CPU 空闲且在等 IO 的时间百分比；<code>await</code> 是磁盘平均单次 IO 耗时（毫秒）。CPU 很忙时 <code>wa</code> 会被压得很低，哪怕磁盘 <code>await</code> 已经飙到 200 ms。</li>
+          <li><strong>现代 SSD 和云盘都是多队列并发的，单看 <code>%util</code> 很容易看走眼。</strong>因为 <code>%util</code> 只关心“某 1 毫秒里有没有至少 1 个请求在跑”，分不清当时是 1 条队列在慢悠悠地串行，还是 8 条队列一起在突发猛冲。所以真要判断盘有没有压力，得把单次耗时（<code>await</code>）和平均排队深度（<code>avgqu-sz</code>）放在一起看。</li>
+          <li><strong>块层里真正有限的资源，是提前分配好的 <code>request</code> 槽位。</strong>文件系统把读写请求打包成 <code>bio</code> 交给块层后，如果没法和已有请求合并，就必须去硬件派发队列里申请一个空闲的 <code>request</code> 编号（也就是 Tag），这个编号会和驱动队列里的命令位置一一对应。一旦所有槽位都被正在执行的 IO 占满，新来的线程就只能在入口处停下来等，进程状态也就变成了 <code>D</code>。</li>
+          <li><strong><code>top</code> 里的 <code>wa</code> 和 <code>iostat</code> 里的 <code>await</code> 衡量的根本不是同一件事。</strong><code>wa</code> 站在 CPU 的角度，看 CPU 闲着没事干、只能等磁盘的时间占了多少比例；而 <code>await</code> 站在磁盘的角度，量的是单次 IO 从进队列到做完平均花了几毫秒。如果机器上的 CPU 本身就很忙，<code>wa</code> 往往会被压得很低，但这并不代表磁盘不慢。</li>
         </ol>
       </div>
     </div>
@@ -550,14 +550,17 @@
     <!-- SECTION 01 -->
     <section id="layers">
       <div class="measure">
-        <h2><span class="sec-idx">01</span>一次磁盘 IO 走过哪四层？（<code>blk-mq</code> 全链路）</h2>
+        <h2><span class="sec-idx">01</span>从文件系统到闪存芯片：<code>blk-mq</code> 多队列是怎么接力的</h2>
         <p>
-          早期 Linux 块层只有一条全局请求队列，所有 CPU 核提交 IO 都要抢同一把全局自旋锁。在多核 CPU 与高并发 NVMe / 云盘时代，这把锁本身就会成为瓶颈。现代 Linux 的 <strong><code>blk-mq</code>（Multi-Queue Block IO Queueing）</strong> 把块层拆成两级多队列：
+          想把后面的指标和 <code>D</code> 状态都看明白，得先把一次读写请求在内核里的完整路径理清楚。早些年的 Linux 块层设计比较简单，整块磁盘只有一条全局请求队列，不管机器有多少个 CPU 核，提交 IO 时都得去抢同一把全局自旋锁。在机械硬盘时代这不算什么大事，但到了多核 CPU 搭配 NVMe SSD 或高并发云盘之后，硬件本身能同时处理成千上万个请求，那把全局锁反倒先成了瓶颈。
+        </p>
+        <p>
+          于是现代 Linux 引入了 <strong><code>blk-mq</code>（Multi-Queue Block IO Queueing）</strong>，把块层改造成了“软件队列 + 硬件派发队列”的两级结构。请求从上往下走，大体要经过这样三步接力：
         </p>
         <ul>
-          <li><strong>CPU → 软件队列 <code>ctx</code>（1:1）</strong>：每个 CPU 核独享一条软件队列，负责接收 <code>bio</code>、做相邻扇区合并，核间无锁竞争。</li>
-          <li><strong>软件队列 <code>ctx</code> → 硬件派发队列 <code>hctx</code>（N:1 或 1:1）</strong>：如果设备支持的硬件队列少于 CPU 核数（如图中 4 CPU + 2 条队列），多个 <code>ctx</code> 共享一条 <code>hctx</code>；若物理 NVMe 支持的队列数 ≥ CPU 核数，则直接 1:1 绑定。</li>
-          <li><strong>硬件派发队列 <code>hctx</code> ↔ 驱动提交队列 <code>SQ</code>（1:1）</strong>：每条 <code>hctx</code> 预先分配固定数量的 <code>struct request</code>（靠 <strong>Tag 编号 <code>0..63</code></strong> 索引）。下发时，<code>Tag #k</code> 直接作为命令 ID（<code>cid = k</code>）写入驱动层 <code>SQ</code> 并敲 Doorbell；硬件执行完毕后写回 <code>CQ</code> 并触发 MSI-X 中断，驱动据此精准释放 <code>hctx</code> 的 <code>Tag #k</code>。</li>
+          <li><strong>第一步，从 CPU 进入软件队列 <code>ctx</code>（1:1）。</strong>内核给每个 CPU 核都单独配了一条软件队列 <code>ctx</code>。当某个核上的线程发出磁盘读写时，请求先落进自己核对应的 <code>ctx</code> 里，顺手把相邻扇区的小请求合并一下。因为每个核只碰自己的队列，这一步完全不需要跨核抢锁。</li>
+          <li><strong>第二步，从软件队列 <code>ctx</code> 汇入硬件派发队列 <code>hctx</code>（N:1 或 1:1）。</strong>往下对接设备时，内核会按设备支持的并发队列数创建对应的硬件派发队列 <code>hctx</code>。如果 CPU 核数比硬件队列多（比如下面图里画的 4 核配 2 条队列），就会有几个 <code>ctx</code> 共同绑定到同一条 <code>hctx</code>；如果物理 NVMe 提供的队列数足够多，也可以做到每个 <code>ctx</code> 和 <code>hctx</code> 一对一绑定。</li>
+          <li><strong>第三步，<code>hctx</code> 与驱动层的提交队列 <code>SQ</code> 一一对应往下发（1:1）。</strong>每条 <code>hctx</code> 在初始化时，就会预先分配好固定数量的 <code>struct request</code> 对象，并用 <strong>Tag 编号（比如 <code>0..63</code>）</strong>给它们逐个编上号。真正下发请求时，驱动直接拿这个 <code>Tag #k</code> 当作命令 ID（<code>cid = k</code>），把命令写进对应的 <code>SQ</code> 队列里，再写一下硬件的 Doorbell 寄存器通知设备来取。等磁盘把数据读写完，硬件会把结果写进完成队列 <code>CQ</code>，同时发一个 MSI-X 中断回来——驱动看一眼 <code>CQ</code> 里的 <code>cid = k</code>，就能立刻把 <code>hctx</code> 里对应的那个 <code>Tag #k</code> 释放出来，给下一个请求继续用。</li>
         </ul>
       </div>
 
@@ -697,12 +700,15 @@
       </div>
 
       <div class="measure">
-        <h3><code>bio</code> 和 <code>request</code> 到底什么关系？</h3>
+        <h3><code>bio</code> 和 <code>request</code> 分别是干什么的？</h3>
         <p>
-          上层文件系统向下提交的是 <code>bio</code>（Block I/O 描述符）。进入 <code>blk-mq</code> 后，内核会先尝试把新来的 <code>bio</code> 合并到队列中扇区相邻的已有 <code>request</code> 上（因此一个 <code>request</code> 可以挂多个 <code>bio</code>）；合并不了时，才必须调用 <code>blk_mq_get_tag()</code> 向 <code>hctx</code> 申请一个空闲 Tag 编号，取出预先分配好的 <code>struct request</code> 槽位，再装入 <code>bio</code> 往下派发。
+          刚看上面那张图时，很容易把 <code>bio</code> 和 <code>request</code> 混在一起。其实它们只是处在相邻两步的不同数据结构：上层文件系统决定要读或写磁盘上的某一段数据时，打包交给块层的是 <code>bio</code>（Block I/O 描述符），里面写着“要操作哪块盘、从哪个扇区开始、读多少字节、数据放进哪几个内存页”。
         </p>
         <p>
-          一句话总结：<strong>线程手里拿着待提交的 <code>bio</code>，排队等的是 <code>request</code> 的 Tag 槽位。</strong>
+          这个 <code>bio</code> 进了 <code>blk-mq</code> 以后，并不会马上就去占一个新槽位。内核会先顺手看看队列里有没有扇区刚好紧挨着的现成 <code>request</code>——如果有，就把新的 <code>bio</code> 合并挂上去，所以一个 <code>request</code> 底下往往可以挂着好几个 <code>bio</code>。只有实在合并不了的时候，内核才不得不调用 <code>blk_mq_get_tag()</code>，去 <code>hctx</code> 里申请一个空闲的 Tag 编号，拿到对应的 <code>struct request</code> 槽位，再把这个 <code>bio</code> 装进去往下发。
+        </p>
+        <p>
+          所以你可以这样理解它们的关系：每个线程带着自己要提交的 <code>bio</code> 来到块层，真正需要排队去等的，其实是 <code>hctx</code> 里那个数量有限的 <code>request</code> Tag 槽位。只要槽位还有空，请求很快就能放行；一旦 <code>128</code> 个槽位全被在途 IO 占满，后面带着新 <code>bio</code> 过来的线程就只能先在门口停下来等。
         </p>
       </div>
     </section>
@@ -710,39 +716,42 @@
     <!-- SECTION 02 -->
     <section id="d-state">
       <div class="measure">
-        <h2><span class="sec-idx">02</span><code>D</code> 状态到底卡在哪？看 <code>wchan</code> 分清四种位置</h2>
+        <h2><span class="sec-idx">02</span>线程变成 <code>D</code> 状态之后，可能卡在不同的位置</h2>
         <p>
-          <code>D</code> 状态（<code>TASK_UNINTERRUPTIBLE</code>，不可中断睡眠）指的是：线程在内核态等待某个不允许被信号（包括 <code>kill -9</code>）中途打断的底层操作完成，于是主动让出 CPU 挂起。在 <code>top</code> 里它们全显示为一个字母 <code>D</code>，但顺着上面的四层链路看，实际卡住的位置截然不同：
+          前面刚说到，当 <code>hctx</code> 里的 Tag 槽位被占满时，新来的线程就会在 <code>blk_mq_get_tag</code> 这里停下来，进程状态变成 <code>D</code>。这里的 <code>D</code>（<code>TASK_UNINTERRUPTIBLE</code>，不可中断睡眠）指的是：线程在内核态等待某个底层操作完成，为了防止数据结构被中途打断，连 <code>kill -9</code> 这样的信号也要等这次等待结束后才会处理。
+        </p>
+        <p>
+          不过平时打开 <code>top</code> 时，不管线程究竟停在链路的哪一层，屏幕上看到的都只是一个字母 <code>D</code>。如果顺着前面那张四层架构图去看 <code>wchan</code>（也就是线程当前睡眠在哪个内核函数里），其实能分出四种完全不同的卡顿位置：
         </p>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th style="width:28%;"><code>wchan</code> 内核函数</th>
-                <th style="width:24%;">卡在链路的哪一层</th>
-                <th style="width:48%;">精确含义与排障方向</th>
+                <th style="width:24%;">停在链路的哪一层</th>
+                <th style="width:48%;">意味着什么，通常往哪查</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><code>blk_mq_get_tag</code></td>
-                <td>Block 层入口（还没发出）</td>
-                <td><code>hctx</code> 的 <code>request</code> Tag 槽位已被在途 IO 全占满，带着新 <code>bio</code> 的线程连队列都进不去。常见于磁盘饱和或 Page Cache 抖动。</td>
+                <td>Block 层入口（还没发出去）</td>
+                <td><code>hctx</code> 里的 <code>request</code> 槽位已经被在途 IO 全占满了，带着新 <code>bio</code> 的线程连派发队列都进不去。这种情况最常见于磁盘打满，或者内存吃紧引发的 Page Cache 抖动。</td>
               </tr>
               <tr>
                 <td><code>wait_on_page_bit_killable</code> / <code>io_schedule</code></td>
-                <td>已发给驱动/硬件，等回数据</td>
-                <td><code>request</code> 已拿到并写入 SQ，线程正在等待硬件返回 MSI-X 完成中断、把数据填回内存页（同步 <code>pread</code>、缺页读盘、<code>fsync</code>）。</td>
+                <td>已经发给驱动和硬件，在等数据回来</td>
+                <td>线程其实已经顺利拿到槽位、把命令写进了 <code>SQ</code>，现在只是卡在同步等待硬件返回 MSI-X 中断、把数据填回内存页（比如同步 <code>pread</code>、缺页读盘或 <code>fsync</code>）。</td>
               </tr>
               <tr>
                 <td><code>call_rwsem_down_read_failed</code> / <code>mutex_lock</code></td>
-                <td>文件系统 / 内存内核锁</td>
-                <td>某个线程持有着 inode 锁或页表读写信号量去做 IO 了，其他抢同一把锁的线程同步挂起。</td>
+                <td>文件系统或内存管理的内核锁</td>
+                <td>某个线程正拿着 inode 锁或者页表读写信号量去做 IO，还没有放手，于是其他刚好也要抢同一把锁的线程就跟着一起挂起了。</td>
               </tr>
               <tr>
                 <td><code>rpc_wait_bit_killable</code> 等</td>
-                <td>网络存储（NFS / 远端块）</td>
-                <td>远端存储失联或超时（特别是 NFS hard 挂载），本地磁盘 <code>iostat</code> 往往很闲，但线程大量卡 <code>D</code>。</td>
+                <td>网络存储层（NFS / 远端块设备）</td>
+                <td>远端存储失联或者响应超时（尤其是 NFS 用了 hard 挂载时）。这时候看本地磁盘的 <code>iostat</code> 往往风平浪静，但机器上照样会堆出一大片 <code>D</code> 状态线程。</td>
               </tr>
             </tbody>
           </table>
@@ -753,27 +762,33 @@
     <!-- SECTION 03 -->
     <section id="metrics">
       <div class="measure">
-        <h2><span class="sec-idx">03</span><code>await</code>、<code>avgqu-sz</code>、<code>%util</code> 与 <code>wa</code> 到底怎么算？</h2>
+        <h2><span class="sec-idx">03</span>回到开头那组让人疑惑的数字：<code>await</code>、<code>avgqu-sz</code> 和 <code>%util</code></h2>
         <p>
-          这些数字全部来自内核 <code>/proc/diskstats</code> 的累计计数器：已完成的读写次数 <code>reads</code> / <code>writes</code>、所有请求 <code>t2 - t1</code> 的耗时总和 <code>read_ms</code> / <code>write_ms</code>，以及每 1 ms 把当前在途请求数累加一次得到的加权 IO 时间 <code>weighted_io_ms</code>。
+          聊完块层的队列结构，再回头看文章开头那组让人费解的读数——<code>4,714 r/s</code>、<code>avgqu-sz = 11.91</code>、<code>await = 2.46 ms</code>，但 <code>%util</code> 只有 <code>57.2%</code>——一切就都能算清楚了。
+        </p>
+        <p>
+          <code>iostat</code> 屏幕上展示的这些指标，其实都源自内核 <code>/proc/diskstats</code> 里持续累加的几组计数器：已经完成的读写次数（<code>reads</code> / <code>writes</code>）、所有已完成请求从入队到结束的耗时总和（<code>read_ms</code> / <code>write_ms</code>），以及一个叫 <code>weighted_io_ms</code> 的加权时间——你可以把它理解成内核每过 1 毫秒就数一下“此刻队列里还有几个请求在途”，然后把每次数出来的个数累加起来。
         </p>
 
         <div class="formula-grid">
           <div class="formula-item">
             <div class="formula-name">await（平均单次 IO 耗时，ms）</div>
             <div class="formula-expr">(Δread_ms + Δwrite_ms) / (Δreads + Δwrites)</div>
-            <p class="formula-note">包含排队等待 + 硬件处理时间。新版 <code>iostat</code> 拆为 <code>r_await</code> 与 <code>w_await</code>。SSD/云盘正常通常 &lt; 1–5 ms，&gt; 20 ms 即明显变慢。</p>
+            <p class="formula-note">它同时包含了在队列里排队的时间和硬件实际读写的时间；新版 <code>iostat</code> 会把它进一步拆成 <code>r_await</code> 和 <code>w_await</code>。一般来说，SSD 或云盘正常在 1–5 ms 以内，一旦超过 20 ms 体感就会明显变慢。</p>
           </div>
           <div class="formula-item">
             <div class="formula-name">avgqu-sz / aqu-sz（平均在途队列深度）</div>
             <div class="formula-expr">Δweighted_io_ms / ΔT ≈ IOPS × await(s)</div>
-            <p class="formula-note">实测验算：当 <code>r/s=4714</code>、<code>w/s=126</code>（总 IOPS <code>4840</code>）、<code>await=2.46 ms</code> 时，<code>4840 × 0.00246 = 11.91</code>，与 <code>iostat</code> 输出分毫不差。</p>
+            <p class="formula-note">拿开头那台机器的数据现场验算一下：读 <code>4714/s</code> 加上写 <code>126/s</code>，总 IOPS 是 <code>4840</code>，乘上 <code>2.46 ms</code>（即 <code>0.00246 s</code>），刚好等于 <code>11.91</code>，和 <code>iostat</code> 打出来的值分毫不差。</p>
           </div>
         </div>
 
-        <h3>为什么多队列磁盘下 <code>%util</code> 会骗人？</h3>
+        <h3>为什么 <code>%util</code> 只有 57%，队列深度却已经到了 11.91？</h3>
         <p>
-          <code>%util</code> 的计算方式极其简单：<strong>1 秒内，只要任意时刻有 ≥ 1 个 IO 请求在途，这 1 毫秒就记为“忙”</strong>。它把所有并发队列的信息全部拍平到一条时间轴上，因此根本分不清“只有 1 个请求在跑”还是“8 条队列同时压满”：
+          问题就出在 <code>%util</code> 的统计口径上。它的算法其实非常朴素：<strong>在 1 秒钟的时间窗口里，只要某一毫秒内有至少 1 个 IO 请求正在处理，内核就把这 1 毫秒记为“磁盘在忙”</strong>，最后拿“忙的毫秒数”除以 1000 毫秒就是 <code>%util</code>。
+        </p>
+        <p>
+          这种算法在早年的单队列机械硬盘上很准，因为盘片一次本来就只能伺候一个请求。可换到今天的多队列 SSD 或云盘上，它相当于把所有并发轨道上的请求全部往底部时间轴一拍——拍平之后，它根本分不清当时是只有 1 条队列在跑，还是 8 条队列同时塞满了请求。看看下面这两组对比，你一下就能明白：
         </p>
       </div>
 
@@ -828,7 +843,10 @@
       </div>
 
       <div class="measure">
-        <h3>顺便分清：<code>top</code> 里的 <code>wa</code> ≠ <code>iostat</code> 里的 <code>await</code></h3>
+        <h3>顺手解开一个常见混淆：<code>top</code> 里的 <code>wa</code> 和 <code>iostat</code> 里的 <code>await</code></h3>
+        <p>
+          排查时经常有人把 <code>top</code> 顶部 CPU 那一行的 <code>wa</code>，和 <code>iostat</code> 里的 <code>await</code> 记混——毕竟名字里都带着“等 IO”。但它们其实站在完全相反的两个视角上看问题：
+        </p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -836,7 +854,7 @@
                 <th style="width:16%;">指标</th>
                 <th style="width:22%;">位置与单位</th>
                 <th style="width:18%;">统计视角</th>
-                <th style="width:44%;">核心差异</th>
+                <th style="width:44%;">平时容易踩的误区</th>
               </tr>
             </thead>
             <tbody>
@@ -844,13 +862,13 @@
                 <td><code>wa</code> (<code>%iowait</code>)</td>
                 <td><code>top</code> / <code>vmstat</code>（%）</td>
                 <td><strong>CPU 视角</strong></td>
-                <td>CPU 处于空闲且至少有 1 个进程在等 IO 的时间占比。如果 CPU 很忙（<code>us+sy=95%</code>），哪怕盘已卡死，<code>wa</code> 最多也只有 <code>5%</code>。</td>
+                <td>统计的是 CPU 空闲且至少有 1 个进程在等 IO 的时间占比。如果机器上 CPU 本身已经跑得很满（比如 <code>us+sy=95%</code>），哪怕磁盘其实已经慢到卡死，<code>wa</code> 最多也只能显示到 <code>5%</code>。</td>
               </tr>
               <tr>
                 <td><code>await</code></td>
                 <td><code>iostat -xz</code>（ms）</td>
                 <td><strong>磁盘视角</strong></td>
-                <td>单次磁盘 IO 从入队到完成的真实平均耗时，不受 CPU 忙闲干扰，直接反映磁盘快慢。</td>
+                <td>统计的是单次磁盘 IO 从入队到完成的真实平均耗时，完全不受 CPU 忙闲的影响，所以更能直接反映磁盘快不快。</td>
               </tr>
             </tbody>
           </table>
@@ -861,25 +879,28 @@
     <!-- SECTION 04 -->
     <section id="commands">
       <div class="measure">
-        <h2><span class="sec-idx">04</span>现场排障 4 条常用命令</h2>
+        <h2><span class="sec-idx">04</span>下次怀疑磁盘有问题时，顺手可以敲的几条命令</h2>
+        <p>
+          上面这些原理落到日常排障里，其实用不到多复杂的工具。通常按顺序敲下面这四条命令，几分钟内就能把“盘到底慢不慢、线程卡在哪一层、盘有几条队列、是谁在狂读写”全确认下来：
+        </p>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>1. 看磁盘真实延迟、队列深度与读写吞吐（跳过第 1 组看实时）</span><button class="copy-btn" data-copy="iostat -xz 1">复制</button></div>
+          <div class="cmd-head"><span>1. 看磁盘延迟、队列深度与读写吞吐（跳过第 1 组启动以来的均值，看后面的实时数据）</span><button class="copy-btn" data-copy="iostat -xz 1">复制</button></div>
           <pre><code>iostat -xz 1</code></pre>
         </div>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>2. 查所有 D 状态线程具体卡在哪个内核函数（wchan）</span><button class="copy-btn" data-copy="ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20">复制</button></div>
+          <div class="cmd-head"><span>2. 查所有 D 状态线程分别停在哪个内核函数（wchan）</span><button class="copy-btn" data-copy="ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20">复制</button></div>
           <pre><code>ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20</code></pre>
         </div>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>3. 查看某块盘真实的 hctx 数量、绑定 CPU 与 Tag 槽位数（将 vdb 换为实际盘名）</span><button class="copy-btn" data-copy="head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags">复制</button></div>
+          <div class="cmd-head"><span>3. 查看某块盘真实的 hctx 数量、绑定 CPU 与 Tag 槽位数（把 vdb 换成实际盘名）</span><button class="copy-btn" data-copy="head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags">复制</button></div>
           <pre><code>head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags</code></pre>
         </div>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>4. 按进程拆出谁在读写磁盘（含内核线程 kswapd0 / jbd2）</span><button class="copy-btn" data-copy="sudo pidstat -d -u 2 2">复制</button></div>
+          <div class="cmd-head"><span>4. 按进程拆出究竟是谁在读写磁盘（连带 kswapd0 / jbd2 这类内核线程）</span><button class="copy-btn" data-copy="sudo pidstat -d -u 2 2">复制</button></div>
           <pre><code>sudo pidstat -d -u 2 2</code></pre>
         </div>
       </div>
@@ -896,11 +917,11 @@
   <aside class="toc" aria-label="文章目录">
     <div class="toc-label">目录</div>
     <ul id="tocList">
-      <li><a href="#top" class="active">核心结论</a></li>
-      <li><a href="#layers">01 四层与 blk-mq 多队列</a></li>
-      <li><a href="#d-state">02 D 状态与四种 wchan</a></li>
+      <li><a href="#top" class="active">先记住三件事</a></li>
+      <li><a href="#layers">01 blk-mq 多队列接力</a></li>
+      <li><a href="#d-state">02 D 状态的四种位置</a></li>
       <li><a href="#metrics">03 await、avgqu-sz 与 %util</a></li>
-      <li><a href="#commands">04 现场 4 条命令</a></li>
+      <li><a href="#commands">04 排障常用命令</a></li>
     </ul>
   </aside>
 </div>
