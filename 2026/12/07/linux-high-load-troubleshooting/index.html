@@ -1,0 +1,1443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="description" content="一台 8 核 15 GiB、未开 Swap 的 Linux 节点在 5 分钟内 Load Average 从 1.50 飙升至 90.85。本文先给结论，再按真实排障顺序拆解自顶向下的五步高负载排查思路、只靠 top 就能看懂 80% 问题的实战技巧，以及 0 Swap 下 Page Cache 抖动的内核机制。" />
+<title>8 核机器 Load 飙到 90：从 top 到 Page Cache 抖动的完整排障思路 | LFN</title>
+<link rel="icon" href="/favicon.ico" />
+<style>
+  :root {
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --surface-2: #f1f5f9;
+    --surface-code: #0f172a;
+    --text: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+    --danger-border: #fecaca;
+    --warn: #d97706;
+    --warn-soft: #fffbeb;
+    --warn-border: #fde68a;
+    --ok: #059669;
+    --ok-soft: #ecfdf5;
+    --ok-border: #a7f3d0;
+    --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --svg-bg: #ffffff;
+    --svg-grid: #e2e8f0;
+    --svg-node: #f8fafc;
+    --svg-text: #0f172a;
+    --svg-sub: #475569;
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  [data-theme="dark"] {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-2: #1e293b;
+    --surface-code: #020617;
+    --text: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --border: #1f2937;
+    --border-strong: #334155;
+    --accent: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.14);
+    --accent-border: rgba(96, 165, 250, 0.35);
+    --danger: #f87171;
+    --danger-soft: rgba(239, 68, 68, 0.14);
+    --danger-border: rgba(248, 113, 113, 0.35);
+    --warn: #fbbf24;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --warn-border: rgba(251, 191, 36, 0.35);
+    --ok: #34d399;
+    --ok-soft: rgba(16, 185, 129, 0.14);
+    --ok-border: rgba(52, 211, 153, 0.35);
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --svg-bg: #0f172a;
+    --svg-grid: #1e293b;
+    --svg-node: #1e293b;
+    --svg-text: #f1f5f9;
+    --svg-sub: #94a3b8;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Top Nav matching LFN blog style */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .topbar-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text);
+  }
+  .brand-home {
+    color: var(--text);
+    text-decoration: none;
+    font-family: Georgia, "Times New Roman", serif;
+    letter-spacing: 0.06em;
+    padding-right: 10px;
+    border-right: 1px solid var(--border-strong);
+  }
+  .brand-home:hover { color: var(--accent); }
+  .brand-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .nav-links a {
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 6px 10px;
+    border-radius: 8px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .nav-links a:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .theme-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .theme-btn:hover { border-color: var(--accent); }
+
+  /* Layout */
+  .container {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 28px 24px 72px;
+  }
+
+  /* Hero */
+  .hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 30px 32px;
+    box-shadow: var(--shadow);
+    margin-bottom: 28px;
+  }
+  .hero-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .hero-kicker {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--danger);
+    background: var(--danger-soft);
+    border: 1px solid var(--danger-border);
+    padding: 3px 10px;
+    border-radius: 999px;
+  }
+  .hero h1 {
+    margin: 0 0 12px;
+    font-size: 27px;
+    line-height: 1.32;
+    letter-spacing: -0.02em;
+  }
+  .hero-sub {
+    margin: 0 0 18px;
+    color: var(--text-secondary);
+    font-size: 15px;
+    max-width: 880px;
+  }
+  .tldr-box {
+    background: var(--danger-soft);
+    border: 1px solid var(--danger-border);
+    border-left: 4px solid var(--danger);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 20px;
+  }
+  .tldr-title {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: var(--danger);
+    margin-bottom: 8px;
+  }
+  .tldr-list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .tldr-list li { margin-bottom: 6px; }
+  .tldr-list li:last-child { margin-bottom: 0; }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .kpi-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .kpi-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .kpi-val {
+    font-size: 22px;
+    font-weight: 800;
+    font-family: var(--mono);
+    letter-spacing: -0.02em;
+  }
+  .kpi-val.danger { color: var(--danger); }
+  .kpi-val.warn { color: var(--warn); }
+  .kpi-val.accent { color: var(--accent); }
+  .kpi-desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-top: 4px;
+  }
+
+  /* Sections */
+  section {
+    margin-bottom: 32px;
+    scroll-margin-top: 76px;
+  }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sec-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 800;
+    font-family: var(--mono);
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+  }
+  .section-hint {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 22px 24px;
+    box-shadow: var(--shadow);
+  }
+  .card + .card { margin-top: 16px; }
+  .card h3 {
+    margin: 0 0 10px;
+    font-size: 16px;
+  }
+
+  .callout {
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-size: 14px;
+    margin-bottom: 16px;
+    border: 1px solid var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+  .callout strong { color: var(--text); }
+
+  /* Interactive SVG containers */
+  .svg-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--svg-bg);
+    padding: 12px;
+  }
+  svg.diagram {
+    display: block;
+    width: 100%;
+    height: auto;
+    font-family: var(--sans);
+  }
+  .node-clickable {
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  .node-clickable:hover { opacity: 0.92; }
+  .node-clickable rect.node-box {
+    transition: stroke-width 0.15s, filter 0.15s;
+  }
+  .node-clickable.active rect.node-box {
+    stroke-width: 2.5px;
+    filter: drop-shadow(0 2px 6px rgba(37, 99, 235, 0.25));
+  }
+
+  /* Inspector panel under SVG */
+  .inspector {
+    margin-top: 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .inspector-title {
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text);
+  }
+  .inspector-tag {
+    font-size: 12px;
+    font-family: var(--mono);
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+  }
+  .inspector-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 10px;
+  }
+  .inspector-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .inspector-box .lbl {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+
+  /* Terminal Simulator for top */
+  .terminal {
+    background: #0b1120;
+    color: #e2e8f0;
+    border-radius: 12px;
+    border: 1px solid #1e293b;
+    overflow: hidden;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
+  .terminal-bar {
+    background: #111827;
+    padding: 8px 14px;
+    border-bottom: 1px solid #1e293b;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #94a3b8;
+    font-size: 12px;
+  }
+  .dots { display: flex; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .dot.r { background: #ef4444; }
+  .dot.y { background: #f59e0b; }
+  .dot.g { background: #10b981; }
+  .terminal-body {
+    padding: 14px 16px;
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .hl {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: 700;
+    transition: box-shadow 0.15s;
+  }
+  .hl:hover { box-shadow: 0 0 0 2px rgba(255,255,255,0.35); }
+  .hl.red { background: rgba(239, 68, 68, 0.28); color: #fca5a5; border: 1px solid rgba(248, 113, 113, 0.6); }
+  .hl.amber { background: rgba(245, 158, 11, 0.28); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.6); }
+  .hl.blue { background: rgba(59, 130, 246, 0.28); color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.6); }
+  .hl.active { box-shadow: 0 0 0 2px #ffffff; }
+  .term-note {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    font-size: 13.5px;
+  }
+
+  /* Keys grid */
+  .keys-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+  }
+  .key-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 800;
+    background: var(--surface);
+    color: var(--accent);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 2px 0 var(--border-strong);
+    margin-bottom: 8px;
+  }
+  .key-card .kt { font-weight: 700; font-size: 13.5px; margin-bottom: 4px; }
+  .key-card .kd { font-size: 12.5px; color: var(--text-secondary); }
+
+  /* Two-column charts */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  /* Command cards */
+  .tabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .tab-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text-secondary);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab-btn.active {
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
+  }
+  .cmd-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .cmd-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .cmd-card.hidden { display: none; }
+  .cmd-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .cmd-title { font-weight: 700; font-size: 14.5px; }
+  .cmd-badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+  }
+  .code-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--surface-code);
+    color: #e2e8f0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    overflow-x: auto;
+  }
+  .code-row code { white-space: pre-wrap; word-break: break-all; }
+  .copy-btn {
+    flex-shrink: 0;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #cbd5e1;
+    font-size: 11.5px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: #334155; color: #ffffff; }
+  .cmd-points {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  .cmd-points li { margin-bottom: 4px; }
+  .cmd-points code, .inline-code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: var(--text);
+  }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-2);
+    font-weight: 700;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Action plan cards */
+  .plan-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .plan-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+  }
+  .plan-card.urgent { border-top: 3px solid var(--danger); }
+  .plan-card.longterm { border-top: 3px solid var(--ok); }
+  .plan-card ul { margin: 10px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--text-secondary); }
+  .plan-card li { margin-bottom: 8px; }
+
+  footer {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    margin-top: 40px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  @media (max-width: 960px) {
+    .kpi-grid, .keys-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2, .cmd-grid, .plan-grid, .inspector-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .kpi-grid, .keys-grid { grid-template-columns: 1fr; }
+    .hero { padding: 20px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">
+      <a class="brand-home" href="/">LFN</a>
+      <span>Linux 高负载排障实战</span>
+      <span class="brand-badge">运维</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#tree">排障决策树</a>
+      <a href="#top-guide">从 top 进阶</a>
+      <a href="#case">抖动复盘</a>
+      <a href="#commands">命令速查</a>
+      <a href="#actions">止血与防复发</a>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="切换主题">
+        <span id="themeIcon">🌙</span>
+        <span id="themeLabel">深色</span>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<main class="container" id="top">
+
+  <!-- HERO + TL;DR -->
+  <section class="hero">
+    <div class="hero-meta">
+      <span class="hero-kicker">LINUX TROUBLESHOOTING · LOAD 90.85</span>
+      <span>2026-12-07</span>
+      <span>·</span>
+      <span>环境特征：8C / 15 GiB / 0 Swap（进程名与主机信息已脱密）</span>
+    </div>
+    <h1>8 核机器 Load 飙到 90：从 <span class="inline-code" style="font-size:23px">top</span> 到 Page Cache 抖动的完整排障思路</h1>
+    <p class="hero-sub">
+      一台 8 核 15 GiB、未开启 Swap 的混部节点，1 分钟 Load Average 在 5 分钟内从 <strong>1.50 冲到 90.85</strong>。本文先给结论，再按真实敲命令的顺序拆解自顶向下的五步收敛思路，以及如果平时只熟悉 <span class="inline-code">top</span>，如何用最少的命令覆盖 95% 的高负载场景。
+    </p>
+    <div class="tldr-box">
+      <div class="tldr-title">核心结论（先说结果）</div>
+      <ul class="tldr-list">
+        <li><strong>直接根因：</strong>不是 CPU 算力打满，而是 <strong>0 Swap 下极端内存压力引发的 Page Cache 抖动（Thrashing）</strong>。15 GiB 物理内存中不可回收匿名内存（<span class="inline-code">AnonPages</span>）已占满 <strong>13.4 GiB（89.3%）</strong>，其中两个未设内存上限的时序存储与查询组件合计占 6.61 GiB；突发短生命周期计算任务叠加缓存服务周期性 <span class="inline-code">fork()</span> 写盘击穿仅剩的 1.3 GiB 缓存后，<span class="inline-code">kswapd0</span> 被迫高速淘汰程序代码页，引发全机 <strong>506 次/s 主缺页中断</strong>与 <strong>180 MB/s 磁盘回读</strong>，大量线程卡在 <span class="inline-code">D</span> 状态拖垮整机。</li>
+        <li><strong>排障核心方法：</strong>Load 高不要直接按 <span class="inline-code">%CPU</span> 找第一名，先分清 <strong><span class="inline-code">R</span> 多（CPU 瓶颈）</strong>还是 <strong><span class="inline-code">D</span> 多（IO / 内存回收瓶颈）</strong>。只用 <span class="inline-code">top</span> 时，先盯 <span class="inline-code">wa</span>（IO 等待）、<span class="inline-code">avail Mem</span> / <span class="inline-code">Swap</span>，按大写 <span class="inline-code">M</span> 抓内存大户，扫一眼有没有 <span class="inline-code">D</span> 状态进程和 <span class="inline-code">kswapd0</span>，再配合 <span class="inline-code">vmstat 1</span> / <span class="inline-code">iostat -xz 1</span> / <span class="inline-code">dmesg -T</span> 即可定位绝大多数现场。</li>
+        <li><strong>止血与防复发：</strong>短期给未限额的存储/查询组件配置内存上限并重启（立释约 3 GiB 内存解除抖动）；中长期补配 4–8 GiB Swap（配 <span class="inline-code">vm.swappiness=10</span>）、控制缓存服务高频快照持久化，并升配内存或拆分有状态组件。</li>
+      </ul>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Load Average 峰值</div>
+        <div class="kpi-val danger">90.85</div>
+        <div class="kpi-desc">8 核机器，5 分钟前仅 1.50</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">AnonPages 匿名内存</div>
+        <div class="kpi-val warn">13.4 GiB</div>
+        <div class="kpi-desc">占 15 GiB 的 89.3%，0 Swap 不可换出</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">主缺页中断 / 磁盘回读</div>
+        <div class="kpi-val danger">506 /s</div>
+        <div class="kpi-desc">pgpgin 180 MB/s，kswapd0 回收 139 MB/s</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">未限额存储组件占用</div>
+        <div class="kpi-val accent">6.61 GiB</div>
+        <div class="kpi-desc">tsdb-storage 4.85G + tsdb-query 1.76G</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 1: DECISION TREE -->
+  <section id="tree">
+    <div class="section-head">
+      <h2><span class="sec-num">01</span>动手前的第一条规则：先分 <span class="inline-code" style="font-size:17px">R</span> 还是 <span class="inline-code" style="font-size:17px">D</span></h2>
+      <span class="section-hint">点击下方决策树任意节点，查看对应命令、判读信号与本案实测值</span>
+    </div>
+
+    <div class="card">
+      <div class="callout">
+        <strong>Linux Load Average 统计的不是 CPU 使用率</strong>，而是 1 / 5 / 15 分钟内处于 <span class="inline-code">R</span>（Running/Runnable，正在执行或等待 CPU 调度）和 <span class="inline-code">D</span>（Uninterruptible Sleep，不可中断睡眠，通常是等待磁盘 IO 或页锁）状态的线程数均值。如果卡住系统的是大量 <span class="inline-code">D</span> 状态线程，按 <span class="inline-code">%CPU</span> 排第一的进程往往只是背锅的。
+      </div>
+
+      <div class="svg-wrap">
+        <svg class="diagram" viewBox="0 0 1060 355" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Linux 高负载交互式排障决策树">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+            </marker>
+            <marker id="arrow-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626" />
+            </marker>
+          </defs>
+
+          <path d="M 210 175 L 265 175" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+          <path d="M 455 150 C 485 150, 485 68, 525 68" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+          <path d="M 455 175 L 525 175" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+          <path d="M 455 200 C 485 200, 485 282, 525 282" stroke="#dc2626" stroke-width="2.5" fill="none" marker-end="url(#arrow-danger)" />
+
+          <path d="M 745 68 L 800 68" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+          <path d="M 745 175 L 800 175" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+          <path d="M 745 282 L 800 282" stroke="#dc2626" stroke-width="2.5" fill="none" marker-end="url(#arrow-danger)" />
+
+          <g class="node-clickable" data-node="entry">
+            <rect class="node-box" x="18" y="132" width="192" height="86" rx="10" fill="var(--svg-node)" stroke="#2563eb" stroke-width="2" />
+            <text x="114" y="158" text-anchor="middle" font-size="13" font-weight="700" fill="var(--svg-text)">1. 全局快照定性</text>
+            <text x="114" y="179" text-anchor="middle" font-size="11.5" font-family="monospace" fill="var(--accent)">uptime / vmstat 1 3</text>
+            <text x="114" y="199" text-anchor="middle" font-size="11" fill="var(--svg-sub)">看 r vs b、us/sy vs wa</text>
+          </g>
+
+          <g class="node-clickable" data-node="split">
+            <rect class="node-box" x="268" y="132" width="187" height="86" rx="10" fill="var(--svg-node)" stroke="#d97706" stroke-width="2" />
+            <text x="361" y="158" text-anchor="middle" font-size="13" font-weight="700" fill="var(--svg-text)">2. 拉时间线 &amp; 核硬件</text>
+            <text x="361" y="179" text-anchor="middle" font-size="11.5" font-family="monospace" fill="var(--warn)">sar -q/-r + iostat</text>
+            <text x="361" y="199" text-anchor="middle" font-size="11" fill="var(--svg-sub)">确认突发节点与磁盘/内存水位</text>
+          </g>
+
+          <g class="node-clickable" data-node="cpu">
+            <rect class="node-box" x="528" y="28" width="217" height="80" rx="10" fill="var(--svg-node)" stroke="#64748b" stroke-width="1.6" />
+            <text x="636" y="53" text-anchor="middle" font-size="13" font-weight="700" fill="var(--svg-text)">分支 A：r 高 + us/sy 高</text>
+            <text x="636" y="73" text-anchor="middle" font-size="11.5" font-family="monospace" fill="var(--svg-sub)">top -H / perf top / pprof</text>
+            <text x="636" y="92" text-anchor="middle" font-size="11" fill="var(--svg-sub)">纯 CPU 算力或内核锁瓶颈</text>
+          </g>
+
+          <g class="node-clickable" data-node="singleio">
+            <rect class="node-box" x="528" y="135" width="217" height="80" rx="10" fill="var(--svg-node)" stroke="#64748b" stroke-width="1.6" />
+            <text x="636" y="160" text-anchor="middle" font-size="13" font-weight="700" fill="var(--svg-text)">分支 B：b 高 + 单进程高 IO</text>
+            <text x="636" y="180" text-anchor="middle" font-size="11.5" font-family="monospace" fill="var(--svg-sub)">pidstat -d / lsof -p</text>
+            <text x="636" y="199" text-anchor="middle" font-size="11" fill="var(--svg-sub)">慢查询扫表 / 备份暴写 / 合并</text>
+          </g>
+
+          <g class="node-clickable active" data-node="thrash">
+            <rect class="node-box" x="528" y="240" width="217" height="84" rx="10" fill="var(--danger-soft)" stroke="#dc2626" stroke-width="2" />
+            <text x="636" y="264" text-anchor="middle" font-size="13" font-weight="700" fill="var(--danger)">分支 C：b 高 + 全机读盘 (本案)</text>
+            <text x="636" y="284" text-anchor="middle" font-size="11.5" font-family="monospace" fill="var(--svg-text)">kswapd0 活跃 + D 状态扎堆</text>
+            <text x="636" y="304" text-anchor="middle" font-size="11" fill="var(--svg-sub)">0 Swap + AnonPages 占满</text>
+          </g>
+
+          <g class="node-clickable" data-node="cpu">
+            <rect class="node-box" x="803" y="28" width="238" height="80" rx="10" fill="var(--svg-node)" stroke="#64748b" stroke-width="1.5" />
+            <text x="922" y="54" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">定位热点函数 / GC / 锁</text>
+            <text x="922" y="75" text-anchor="middle" font-size="11.5" fill="var(--svg-sub)">限流、降并发、修死循环或调优 GC</text>
+            <text x="922" y="94" text-anchor="middle" font-size="11" fill="var(--svg-sub)">（本案第一步即排除）</text>
+          </g>
+
+          <g class="node-clickable" data-node="singleio">
+            <rect class="node-box" x="803" y="135" width="238" height="80" rx="10" fill="var(--svg-node)" stroke="#64748b" stroke-width="1.5" />
+            <text x="922" y="161" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">定位具体读写文件与 SQL</text>
+            <text x="922" y="182" text-anchor="middle" font-size="11.5" fill="var(--svg-sub)">杀慢查询、调低持久化/日志刷盘频率</text>
+            <text x="922" y="201" text-anchor="middle" font-size="11" fill="var(--svg-sub)">（本案缓存快照仅为诱因）</text>
+          </g>
+
+          <g class="node-clickable" data-node="rootcause">
+            <rect class="node-box" x="803" y="240" width="238" height="84" rx="10" fill="var(--danger-soft)" stroke="#dc2626" stroke-width="2" />
+            <text x="922" y="264" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--danger)">定量取证 &amp; 抓内存大户</text>
+            <text x="922" y="284" text-anchor="middle" font-size="11.5" font-family="monospace" fill="var(--svg-text)">/proc/vmstat + AnonRSS</text>
+            <text x="922" y="304" text-anchor="middle" font-size="11" fill="var(--svg-sub)">限额存储内存 / 补 Swap / 升配</text>
+          </g>
+        </svg>
+      </div>
+
+      <div class="inspector" id="nodeInspector">
+        <div class="inspector-head">
+          <span class="inspector-title" id="insTitle">分支 C：b 高 + 全机读盘（Page Cache 抖动）</span>
+          <span class="inspector-tag" id="insTag">本案命中路径</span>
+        </div>
+        <div id="insDesc" style="font-size:13.5px;color:var(--text-secondary);">
+          当连 <span class="inline-code">systemd</span> 和监控采集 Agent 都在高频读盘并产生主缺页中断，同时 <span class="inline-code">kswapd0</span> 占用 CPU 时，说明并非单个业务在扫盘，而是整个系统的可用内存耗尽、Page Cache 发生抖动。
+        </div>
+        <div class="inspector-grid">
+          <div class="inspector-box">
+            <div class="lbl">核心命令</div>
+            <div id="insCmd" style="font-family:var(--mono);font-size:12px;">ps -eLo stat,wchan:24,comm<br>sudo pidstat -d -u 2 2</div>
+          </div>
+          <div class="inspector-box">
+            <div class="lbl">关键判读信号</div>
+            <div id="insSignal">大量线程卡在 <span class="inline-code">D</span> 状态（<span class="inline-code">blk_mq_get_tag</span> / <span class="inline-code">wait_on_page_bit_killable</span>），<span class="inline-code">kswapd0</span> 活跃。</div>
+          </div>
+          <div class="inspector-box">
+            <div class="lbl">本案实测结果</div>
+            <div id="insActual">6+ 个常驻服务各读盘 10–29 MB/s，主缺页 <strong>506 次/s</strong>，<span class="inline-code">kswapd0</span> CPU 5.91% sys。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: TOP GUIDE -->
+  <section id="top-guide">
+    <div class="section-head">
+      <h2><span class="sec-num">02</span>如果平时只会用 <span class="inline-code" style="font-size:17px">top</span>，怎么看出 80% 问题？</h2>
+      <span class="section-hint">点击下方终端里的彩色高亮字段，查看实战判读要点</span>
+    </div>
+
+    <div class="card">
+      <h3>交互式 <span class="inline-code">top</span> 现场还原（脱密示例 · 点击高亮字段解读）</h3>
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+          <span>ops@app-node-01 — top (8 CPU, 15 GiB RAM, 0 Swap)</span>
+          <span>点击彩色区域查看解读</span>
+        </div>
+        <div class="terminal-body">top - 13:56:18 up 399 days,  1:36,  2 users,  <span class="hl red active" data-top="load">load average: 87.71, 55.96, 26.61</span>
+Tasks: 312 total,   2 running, 289 sleeping,   0 stopped,   0 zombie
+%Cpu(s): 19.0 us,  <span class="hl amber" data-top="sy">6.0 sy</span>,  0.0 ni,  6.0 id, <span class="hl red" data-top="wa">69.0 wa</span>,  0.0 hi,  0.0 si,  0.0 st
+KiB Mem : 15731668 total,   157696 free, 14750216 used,   823756 buff/cache
+KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 free,        0 used.   <span class="hl red" data-top="avail">623104 avail Mem</span>
+
+  PID USER      PR  NI    VIRT    RES    SHR <span class="hl blue" data-top="state">S</span>  %CPU %MEM     TIME+ COMMAND
+   66 root      20   0       0      0      0 <span class="hl red" data-top="kswapd">D   5.9</span>  0.0 112:14.22 <span class="hl red" data-top="kswapd">kswapd0</span>
+13891 root      20   0  7.420g <span class="hl amber" data-top="vm">4.734g</span>   4120 S   9.8 30.5 642:18.01 tsdb-storage
+31350 root      20   0  3.112g <span class="hl amber" data-top="vm">1.721g</span>   3840 S  10.9 11.8 418:05.33 tsdb-query
+30054 root      20   0  1.428g 581.0m   2048 <span class="hl blue" data-top="state">D</span>  16.1  3.5  89:11.42 app-api-1
+31898 root      20   0  912.4m  74.1m   1620 <span class="hl blue" data-top="state">D</span>   3.0  0.5  42:10.08 rule-engine
+ 9080 root      20   0  512.0m 135.0m   1180 <span class="hl blue" data-top="state">D</span>  18.5  0.9   0:09.12 batch-worker-1</div>
+      </div>
+
+      <div class="term-note" id="topNote">
+        <strong>load average: 87.71, 55.96, 26.61：</strong>1 分钟（87.71）远大于 5 分钟（55.96）和 15 分钟（26.61），说明负载在最近几分钟内急剧恶化；且远超 8 核上限，需立刻看下方 <span class="inline-code">wa</span> 与 <span class="inline-code">S</span> 列判断是 CPU 还是 IO 阻塞。
+      </div>
+
+      <h3 style="margin-top:22px;">零成本进阶：<span class="inline-code">top</span> 里最实用的 5 个快捷键</h3>
+      <div class="keys-grid">
+        <div class="key-card">
+          <div class="kbd">M</div>
+          <div class="kt">按内存排序</div>
+          <div class="kd">大写 M，一眼抓出 <span class="inline-code">tsdb-storage</span> 这类内存大户。</div>
+        </div>
+        <div class="key-card">
+          <div class="kbd">P</div>
+          <div class="kt">按 CPU 排序</div>
+          <div class="kd">大写 P，切回默认的 CPU 占比降序排列。</div>
+        </div>
+        <div class="key-card">
+          <div class="kbd">c</div>
+          <div class="kt">看完整命令</div>
+          <div class="kd">小写 c，展开完整启动参数，顺便检查服务有没有配内存上限。</div>
+        </div>
+        <div class="key-card">
+          <div class="kbd">1</div>
+          <div class="kt">展开单核 CPU</div>
+          <div class="kd">数字 1，区分“单核 100% 瓶颈”还是“全核均衡负载”。</div>
+        </div>
+        <div class="key-card">
+          <div class="kbd">H</div>
+          <div class="kt">展开线程视图</div>
+          <div class="kd">大写 H，查看单个进程内部到底是哪些线程在狂转或卡 <span class="inline-code">D</span>。</div>
+        </div>
+      </div>
+
+      <h3 style="margin-top:22px;">在 <span class="inline-code">top</span> 之外，只需多记 3 条最划算的命令</h3>
+      <div class="cmd-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+        <div class="cmd-card">
+          <div class="cmd-top"><span class="cmd-title">1. 看队列与读写速率</span><span class="cmd-badge">必记</span></div>
+          <div class="code-row"><code>vmstat 1</code><button class="copy-btn" data-copy="vmstat 1">复制</button></div>
+          <ul class="cmd-points">
+            <li>跳过第 1 行（开机均值），看第 2 行起。</li>
+            <li>盯 <code>r</code>（等 CPU）、<code>b</code>（卡 IO）、<code>bi/bo</code>（读写 KB/s）、<code>wa</code>（IO 等待%）。</li>
+          </ul>
+        </div>
+        <div class="cmd-card">
+          <div class="cmd-top"><span class="cmd-title">2. 看哪块盘队列深</span><span class="cmd-badge">必记</span></div>
+          <div class="code-row"><code>iostat -xz 1</code><button class="copy-btn" data-copy="iostat -xz 1">复制</button></div>
+          <ul class="cmd-points">
+            <li>跳过第 1 组，看后续实时输出。</li>
+            <li>盯 <code>r/s</code>、<code>rkB/s</code>、<code>avgqu-sz</code>（队列深度）、<code>await</code>（单次耗时 ms）。</li>
+          </ul>
+        </div>
+        <div class="cmd-card">
+          <div class="cmd-top"><span class="cmd-title">3. 看内核报错与 OOM</span><span class="cmd-badge">必记</span></div>
+          <div class="code-row"><code>dmesg -T | tail -n 30</code><button class="copy-btn" data-copy="dmesg -T | tail -n 30">复制</button></div>
+          <ul class="cmd-points">
+            <li>快速确认是否触发过 OOM Killer 杀进程。</li>
+            <li>检查磁盘 I/O Error、任务 Hung 等内核日志。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: CASE STUDY -->
+  <section id="case">
+    <div class="section-head">
+      <h2><span class="sec-num">03</span>Load 90.85 五步收敛复盘与机制可视化</h2>
+      <span class="section-hint">所有数据均为宿主机真实采样，进程名称已做脱密处理</span>
+    </div>
+
+    <div class="grid-2">
+      <!-- Chart 1: Load Timeline -->
+      <div class="card">
+        <h3>Load Average 飙升时间线（13:20 – 13:56）</h3>
+        <div class="svg-wrap">
+          <svg class="diagram" viewBox="0 0 520 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Load Average 时间线">
+            <line x1="50" y1="30" x2="495" y2="30" stroke="var(--svg-grid)" stroke-dasharray="3 3" />
+            <line x1="50" y1="80" x2="495" y2="80" stroke="var(--svg-grid)" stroke-dasharray="3 3" />
+            <line x1="50" y1="130" x2="495" y2="130" stroke="var(--svg-grid)" stroke-dasharray="3 3" />
+            <line x1="50" y1="180" x2="495" y2="180" stroke="var(--svg-grid)" stroke-dasharray="3 3" />
+            <line x1="50" y1="225" x2="495" y2="225" stroke="var(--border-strong)" stroke-width="1.5" />
+
+            <text x="42" y="34" text-anchor="end" font-size="11" fill="var(--svg-sub)">100</text>
+            <text x="42" y="84" text-anchor="end" font-size="11" fill="var(--svg-sub)">75</text>
+            <text x="42" y="134" text-anchor="end" font-size="11" fill="var(--svg-sub)">50</text>
+            <text x="42" y="184" text-anchor="end" font-size="11" fill="var(--svg-sub)">25</text>
+            <text x="42" y="229" text-anchor="end" font-size="11" fill="var(--svg-sub)">0</text>
+
+            <line x1="50" y1="209" x2="495" y2="209" stroke="#059669" stroke-width="1" stroke-dasharray="4 4" />
+            <text x="56" y="204" font-size="10.5" fill="#059669">8 核警戒线 (Load=8)</text>
+
+            <path d="M 65 219 L 125 222 L 185 215 L 245 222 L 305 182 L 355 126 L 405 98 L 445 72 L 480 43 L 480 225 L 65 225 Z" fill="rgba(220,38,38,0.12)" />
+            <polyline points="65,219 125,222 185,215 245,222 305,182 355,126 405,98 445,72 480,43" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-linejoin="round" />
+
+            <circle cx="65" cy="219" r="3.5" fill="#2563eb" />
+            <circle cx="125" cy="222" r="3.5" fill="#2563eb" />
+            <circle cx="185" cy="215" r="3.5" fill="#2563eb" />
+            <circle cx="245" cy="222" r="4" fill="#059669" />
+            <circle cx="305" cy="182" r="4.5" fill="#d97706" />
+            <circle cx="355" cy="126" r="4.5" fill="#dc2626" />
+            <circle cx="405" cy="98" r="4.5" fill="#dc2626" />
+            <circle cx="445" cy="72" r="4.5" fill="#dc2626" />
+            <circle cx="480" cy="43" r="5" fill="#dc2626" />
+
+            <text x="65" y="246" text-anchor="middle" font-size="10.5" fill="var(--svg-sub)">13:20</text>
+            <text x="125" y="246" text-anchor="middle" font-size="10.5" fill="var(--svg-sub)">13:30</text>
+            <text x="185" y="246" text-anchor="middle" font-size="10.5" fill="var(--svg-sub)">13:40</text>
+            <text x="245" y="246" text-anchor="middle" font-size="10.5" font-weight="700" fill="#059669">13:50</text>
+            <text x="245" y="259" text-anchor="middle" font-size="10" fill="var(--svg-sub)">1.50</text>
+            <text x="305" y="246" text-anchor="middle" font-size="10.5" font-weight="700" fill="#d97706">13:53</text>
+            <text x="355" y="246" text-anchor="middle" font-size="10.5" fill="var(--svg-sub)">13:54</text>
+            <text x="405" y="246" text-anchor="middle" font-size="10.5" fill="var(--svg-sub)">13:55</text>
+            <text x="480" y="246" text-anchor="middle" font-size="10.5" font-weight="700" fill="#dc2626">13:56</text>
+
+            <rect x="192" y="138" width="144" height="36" rx="6" fill="var(--svg-node)" stroke="#d97706" stroke-width="1" />
+            <text x="264" y="153" text-anchor="middle" font-size="10" font-weight="700" fill="var(--svg-text)">batch-worker 拉起</text>
+            <text x="264" y="167" text-anchor="middle" font-size="9.5" fill="var(--svg-sub)">时序存储查询开始超时</text>
+
+            <rect x="286" y="54" width="142" height="36" rx="6" fill="var(--svg-node)" stroke="#dc2626" stroke-width="1" />
+            <text x="357" y="69" text-anchor="middle" font-size="10" font-weight="700" fill="var(--danger)">pgmajfault 506/s</text>
+            <text x="357" y="83" text-anchor="middle" font-size="9.5" fill="var(--svg-sub)">缓存 fork 写盘 + 抖动</text>
+
+            <text x="478" y="31" text-anchor="end" font-size="12" font-weight="800" fill="#dc2626">90.85</text>
+            <text x="355" y="117" text-anchor="middle" font-size="10.5" font-weight="700" fill="#dc2626">49.6</text>
+          </svg>
+        </div>
+        <p style="font-size:13px;color:var(--text-secondary);margin:10px 0 0;">
+          13:50 时 <span class="inline-code">Cached</span> 尚有 1.28 GiB；13:53–13:55 新增短生命周期计算子进程（+210 MB）、时序存储缓存增长（+160 MB）与缓存服务周期性 <span class="inline-code">fork()</span> 写盘（COW）将剩余 Page Cache 压穿至 630 MB，引发雪崩。
+        </p>
+      </div>
+
+      <!-- Chart 2: Memory Breakdown -->
+      <div class="card">
+        <h3>15 GiB 物理内存占比（AnonPages 达 89.3%）</h3>
+        <div class="svg-wrap">
+          <svg class="diagram" viewBox="0 0 520 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="15 GiB 内存分布">
+            <text x="14" y="20" font-size="11.5" font-weight="700" fill="var(--svg-text)">整机 15.0 GiB 内存结构（Swap = 0 B）</text>
+            <rect x="14" y="28" width="438" height="22" rx="4" fill="#dc2626" opacity="0.85" />
+            <rect x="454" y="28" width="22" height="22" rx="3" fill="#2563eb" opacity="0.85" />
+            <rect x="478" y="28" width="28" height="22" rx="3" fill="#94a3b8" opacity="0.65" />
+            <text x="233" y="43" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">AnonPages 13.4 GiB (89.3% 不可回收)</text>
+            <text x="14" y="65" font-size="10.5" fill="var(--svg-sub)">蓝色：Cached 630 MB (4.1%) ｜ 灰色：Slab / Free / PageTables ~1.0 GiB</text>
+
+            <g font-size="11">
+              <text x="14" y="92" fill="var(--svg-text)" font-family="monospace">tsdb-storage</text>
+              <rect x="112" y="80" width="210" height="16" rx="4" fill="#dc2626" />
+              <text x="330" y="92" font-weight="700" fill="var(--danger)">4,848 MB (默认上限 9G)</text>
+
+              <text x="14" y="118" fill="var(--svg-text)" font-family="monospace">tsdb-query</text>
+              <rect x="112" y="106" width="76" height="16" rx="4" fill="#ea580c" />
+              <text x="196" y="118" font-weight="700" fill="var(--svg-text)">1,763 MB (默认上限 9G)</text>
+
+              <text x="14" y="144" fill="var(--svg-text)" font-family="monospace">mq-broker</text>
+              <rect x="112" y="132" width="61" height="16" rx="4" fill="#d97706" />
+              <text x="181" y="144" fill="var(--svg-sub)">1,417 MB (JVM 堆 1G)</text>
+
+              <text x="14" y="170" fill="var(--svg-text)" font-family="monospace">db-server</text>
+              <rect x="112" y="158" width="51" height="16" rx="4" fill="#2563eb" />
+              <text x="171" y="170" fill="var(--svg-sub)">1,187 MB (301 线程)</text>
+
+              <text x="14" y="196" fill="var(--svg-text)" font-family="monospace">app-service-1</text>
+              <rect x="112" y="184" width="31" height="16" rx="4" fill="#3b82f6" />
+              <text x="151" y="196" fill="var(--svg-sub)">724 MB</text>
+
+              <text x="14" y="222" fill="var(--svg-text)" font-family="monospace">app-api-1</text>
+              <rect x="112" y="210" width="25" height="16" rx="4" fill="#6366f1" />
+              <text x="145" y="222" fill="var(--svg-sub)">581 MB</text>
+
+              <text x="14" y="248" fill="var(--svg-text)" font-family="monospace">其余 13 容器</text>
+              <rect x="112" y="236" width="162" height="16" rx="4" fill="#64748b" />
+              <text x="282" y="248" fill="var(--svg-sub)">~3,740 MB (文档库/缓存/采集器等)</text>
+            </g>
+          </svg>
+        </div>
+        <p style="font-size:13px;color:var(--text-secondary);margin:10px 0 0;">
+          19 个容器 RSS 之和达 <strong>14.26 GiB</strong>。<span class="inline-code">tsdb-storage</span> 与 <span class="inline-code">tsdb-query</span> 均未配置内存上限，各自默认按物理机 60%（9.0 GiB）扩张。
+        </p>
+      </div>
+    </div>
+
+    <!-- Chart 3: Thrashing Feedback Loop -->
+    <div class="card" style="margin-top:16px;">
+      <h3>0 Swap 下 Page Cache 抖动（Thrashing）正反馈闭环</h3>
+      <div class="svg-wrap">
+        <svg class="diagram" viewBox="0 0 1040 190" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Page Cache 抖动正反馈闭环">
+          <defs>
+            <marker id="arr-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626" />
+            </marker>
+          </defs>
+
+          <rect x="14" y="24" width="178" height="84" rx="10" fill="var(--svg-node)" stroke="#d97706" stroke-width="2" />
+          <text x="103" y="49" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">1. 匿名页占满 + 0 Swap</text>
+          <text x="103" y="70" text-anchor="middle" font-size="11" fill="var(--svg-sub)">AnonPages 13.4G (89.3%)</text>
+          <text x="103" y="88" text-anchor="middle" font-size="11" fill="var(--svg-sub)">堆/栈内存完全不可换出</text>
+
+          <path d="M 192 66 L 224 66" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-loop)" />
+
+          <rect x="228" y="24" width="178" height="84" rx="10" fill="var(--svg-node)" stroke="#dc2626" stroke-width="2" />
+          <text x="317" y="49" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">2. kswapd0 强制回收</text>
+          <text x="317" y="70" text-anchor="middle" font-size="11" fill="var(--svg-sub)">只能淘汰干净文件页</text>
+          <text x="317" y="88" text-anchor="middle" font-size="11" fill="var(--danger)">含程序 .text 代码段 (139MB/s)</text>
+
+          <path d="M 406 66 L 438 66" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-loop)" />
+
+          <rect x="442" y="24" width="178" height="84" rx="10" fill="var(--svg-node)" stroke="#dc2626" stroke-width="2" />
+          <text x="531" y="49" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">3. 全机触发主缺页</text>
+          <text x="531" y="70" text-anchor="middle" font-size="11" fill="var(--svg-sub)">进程执行指令缺页</text>
+          <text x="531" y="88" text-anchor="middle" font-size="11" fill="var(--danger)">pgmajfault 506/s · 180MB/s 读盘</text>
+
+          <path d="M 620 66 L 652 66" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-loop)" />
+
+          <rect x="656" y="24" width="174" height="84" rx="10" fill="var(--svg-node)" stroke="#dc2626" stroke-width="2" />
+          <text x="743" y="49" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">4. 磁盘队列打满</text>
+          <text x="743" y="70" text-anchor="middle" font-size="11" fill="var(--svg-sub)">vdb 4,714 r/s · qu=11.9</text>
+          <text x="743" y="88" text-anchor="middle" font-size="11" fill="var(--danger)">线程卡 D (blk_mq_get_tag)</text>
+
+          <path d="M 830 66 L 860 66" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-loop)" />
+
+          <rect x="864" y="24" width="162" height="84" rx="10" fill="var(--danger-soft)" stroke="#dc2626" stroke-width="2" />
+          <text x="945" y="49" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--danger)">5. Load 飙升至 90+</text>
+          <text x="945" y="70" text-anchor="middle" font-size="11" fill="var(--svg-text)">短进程卡 D 无法退出</text>
+          <text x="945" y="88" text-anchor="middle" font-size="11" fill="var(--svg-sub)">请求超时重试继续吃内存</text>
+
+          <path d="M 945 108 L 945 156 L 317 156 L 317 112" stroke="#dc2626" stroke-width="2" stroke-dasharray="6 4" fill="none" marker-end="url(#arr-loop)" />
+          <rect x="492" y="142" width="290" height="26" rx="13" fill="var(--danger-soft)" stroke="#dc2626" stroke-width="1" />
+          <text x="637" y="159" text-anchor="middle" font-size="11" font-weight="700" fill="var(--danger)">新读入的文件页挤出其他进程代码页 → 正反馈死循环</text>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: COMMAND CHEATSHEET -->
+  <section id="commands">
+    <div class="section-head">
+      <h2><span class="sec-num">04</span>进阶排障命令速查手册</h2>
+      <span class="section-hint">按排障阶段筛选，支持一键复制</span>
+    </div>
+
+    <div class="tabs" id="cmdTabs">
+      <button class="tab-btn active" data-filter="all">全部命令 (8)</button>
+      <button class="tab-btn" data-filter="overview">全局定性 &amp; 趋势</button>
+      <button class="tab-btn" data-filter="process">线程卡点 &amp; 进程 IO</button>
+      <button class="tab-btn" data-filter="memory">内存 &amp; 缺页取证</button>
+    </div>
+
+    <div class="cmd-grid" id="cmdGrid">
+      <div class="cmd-card" data-cat="overview">
+        <div class="cmd-top"><span class="cmd-title">vmstat — 全局 CPU / 队列 / IO 概览</span><span class="cmd-badge">全局定性</span></div>
+        <div class="code-row"><code>vmstat 1 3</code><button class="copy-btn" data-copy="vmstat 1 3">复制</button></div>
+        <ul class="cmd-points">
+          <li>忽略第一行（开机均值），重点看第二、三行。</li>
+          <li><code>r</code>（运行队列）vs <code>b</code>（D 状态阻塞队列）；<code>wa</code> 高说明在等磁盘 IO。</li>
+          <li><code>bi</code>/<code>bo</code> 为块设备读写速率（约 KB/s），<code>si</code>/<code>so</code> 为 Swap 换入换出。</li>
+        </ul>
+      </div>
+
+      <div class="cmd-card" data-cat="overview">
+        <div class="cmd-top"><span class="cmd-title">iostat — 按块设备查 IOPS 与队列深度</span><span class="cmd-badge">全局定性</span></div>
+        <div class="code-row"><code>iostat -xz 1 2</code><button class="copy-btn" data-copy="iostat -xz 1 2">复制</button></div>
+        <ul class="cmd-points">
+          <li><code>-x</code> 扩展指标，<code>-z</code> 过滤空闲设备；看第二组实时值。</li>
+          <li>重点看 <code>r/s</code>、<code>rkB/s</code>、<code>avgqu-sz</code>（队列深度 &gt; 4~8 即排队明显）、<code>await</code>（ms）。</li>
+          <li>云盘/NVMe 多队列盘不能只看 <code>%util</code>，必须结合 <code>avgqu-sz</code> 与 <code>await</code>。</li>
+        </ul>
+      </div>
+
+      <div class="cmd-card" data-cat="overview">
+        <div class="cmd-top"><span class="cmd-title">sar — 回溯当天或前几天历史趋势</span><span class="cmd-badge">历史时间线</span></div>
+        <div class="code-row"><code>sar -q | tail -n 15 &amp;&amp; sar -r | tail -n 15 &amp;&amp; sar -B | tail -n 15</code><button class="copy-btn" data-copy="sar -q | tail -n 15 && sar -r | tail -n 15 && sar -B | tail -n 15">复制</button></div>
+        <ul class="cmd-points">
+          <li><code>-q</code> 负载队列、<code>-u</code> CPU、<code>-r</code> 内存占比、<code>-B</code> 分页（<code>majflt/s</code>、<code>pgscank/s</code>）。</li>
+          <li>查前一天历史加 <code>-f /var/log/sa/saDD</code>。</li>
+        </ul>
+      </div>
+
+      <div class="cmd-card" data-cat="process">
+        <div class="cmd-top"><span class="cmd-title">ps -eLo — 查所有 D 状态线程的内核卡点</span><span class="cmd-badge">线程卡点</span></div>
+        <div class="code-row"><code>ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20</code><button class="copy-btn" data-copy="ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20">复制</button></div>
+        <ul class="cmd-points">
+          <li><code>-L</code> 展开到线程级，<code>wchan</code> 显示线程阻塞的内核函数名。</li>
+          <li><code>blk_mq_get_tag</code> = 等磁盘 IO 请求队列；<code>wait_on_page_bit_killable</code> = 等缺页读盘。</li>
+        </ul>
+      </div>
+
+      <div class="cmd-card" data-cat="process">
+        <div class="cmd-top"><span class="cmd-title">pidstat — 按进程同时看 CPU 与磁盘读写</span><span class="cmd-badge">进程 IO</span></div>
+        <div class="code-row"><code>sudo pidstat -d -u 2 2</code><button class="copy-btn" data-copy="sudo pidstat -d -u 2 2">复制</button></div>
+        <ul class="cmd-points">
+          <li>比 <code>iotop</code> 更适合非交互式 SSH 执行，可直接暴露 <code>kswapd0</code> / <code>jbd2</code> 等内核线程。</li>
+          <li>重点看 <code>%system</code>（内核态）和 <code>kB_rd/s</code>、<code>kB_wr/s</code>。</li>
+        </ul>
+      </div>
+
+      <div class="cmd-card" data-cat="process">
+        <div class="cmd-top"><span class="cmd-title">ps --sort=etimes — 揪出近期新启动进程</span><span class="cmd-badge">触发器定位</span></div>
+        <div class="code-row"><code>ps -eo pid,ppid,etimes,rss,%cpu,comm,args --sort=etimes | awk '$3 &lt; 1200'</code><button class="copy-btn" data-copy="ps -eo pid,ppid,etimes,rss,%cpu,comm,args --sort=etimes | awk '$3 < 1200'">复制</button></div>
+        <ul class="cmd-points">
+          <li><code>etimes</code> 为进程已运行的纯秒数，无 <code>etime</code> 的格式歧义。</li>
+          <li>本案靠此命令直接定位到突发新拉起的短生命周期计算子进程与后台持久化进程。</li>
+        </ul>
+      </div>
+
+      <div class="cmd-card" data-cat="memory">
+        <div class="cmd-top"><span class="cmd-title">/proc/meminfo — 拆解匿名页与缓存结构</span><span class="cmd-badge">内存取证</span></div>
+        <div class="code-row"><code>grep -E '^(MemTotal|MemFree|MemAvailable|Cached|AnonPages|Mapped|Slab|SReclaimable|SUnreclaim):' /proc/meminfo</code><button class="copy-btn" data-copy="grep -E '^(MemTotal|MemFree|MemAvailable|Cached|AnonPages|Mapped|Slab|SReclaimable|SUnreclaim):' /proc/meminfo">复制</button></div>
+        <ul class="cmd-points">
+          <li><code>AnonPages</code> 接近 <code>MemTotal</code> 且 <code>Swap=0</code> 时，系统已丧失可回收缓冲空间。</li>
+          <li>同步确认 <code>SUnreclaim</code>（不可回收内核 Slab）是否异常泄露。</li>
+        </ul>
+      </div>
+
+      <div class="cmd-card" data-cat="memory">
+        <div class="cmd-top"><span class="cmd-title">/proc/vmstat — 定量验证缺页与页回收速率</span><span class="cmd-badge">缺页取证</span></div>
+        <div class="code-row"><code>grep -E '^(pgmajfault|pgpgin|pgscan_kswapd|pgsteal_kswapd|allocstall)' /proc/vmstat</code><button class="copy-btn" data-copy="grep -E '^(pgmajfault|pgpgin|pgscan_kswapd|pgsteal_kswapd|allocstall)' /proc/vmstat">复制</button></div>
+        <ul class="cmd-points">
+          <li>间隔 3 秒采样两次做差值，换算每秒增量。</li>
+          <li><code>pgmajfault</code> 持续 &gt; 50/s 或 <code>allocstall</code> &gt; 0，即确认发生严重内存回收抖动。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <h3>高负载通用排障决策表</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:28%;">现象特征</th>
+              <th style="width:32%;">优先执行命令</th>
+              <th style="width:40%;">常见根因方向</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>vmstat</code> 中 <code>r</code> 高、<code>us</code> 高</td>
+              <td><code>top -H -p &lt;pid&gt;</code>、<code>perf top</code>、<code>pprof</code></td>
+              <td>业务代码死循环、热点计算、正则回溯、GC 风暴</td>
+            </tr>
+            <tr>
+              <td><code>vmstat</code> 中 <code>r</code> 高、<code>sy</code> 高</td>
+              <td><code>pidstat -w</code>、<code>perf top</code></td>
+              <td>高频系统调用、上下文切换过多、内核锁竞争、大量短连接</td>
+            </tr>
+            <tr>
+              <td><code>b</code> 高、<code>wa</code> 高、<strong>单进程</strong> <code>kB_rd/s</code> 或 <code>kB_wr/s</code> 高</td>
+              <td><code>iostat -xz</code>、<code>pidstat -d</code>、<code>lsof -p &lt;pid&gt;</code></td>
+              <td>慢查询全表扫描、日志/备份暴写、存储 Compaction 打满磁盘</td>
+            </tr>
+            <tr>
+              <td><code>b</code> 高、<code>wa</code> 高、<strong>大量进程</strong>同时读盘 + <code>kswapd0</code> 活跃</td>
+              <td><code>/proc/meminfo</code>、<code>/proc/vmstat</code> 差值、<code>ps -eLo stat,wchan,comm</code></td>
+              <td><strong>内存不足 + 0 Swap 引发的 Page Cache 抖动（本案根因）</strong></td>
+            </tr>
+            <tr>
+              <td><code>b</code> 高，但 <code>iostat</code> 显示本地磁盘很闲</td>
+              <td><code>ps -eLo stat,wchan,comm</code>、<code>dmesg -T</code></td>
+              <td>NFS / 网络存储挂起、内核死锁、云盘/硬件 Hang</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: ACTIONS -->
+  <section id="actions">
+    <div class="section-head">
+      <h2><span class="sec-num">05</span>止血与防复发建议</h2>
+      <span class="section-hint">先解除 Page Cache 抖动，再补齐内存边界与容错水位</span>
+    </div>
+
+    <div class="plan-grid">
+      <div class="plan-card urgent">
+        <h3 style="color:var(--danger);margin:0;">短期止血（立即可降载）</h3>
+        <ul>
+          <li><strong>限制未限额存储组件内存并重启</strong>：为 <span class="inline-code">tsdb-storage</span> 与 <span class="inline-code">tsdb-query</span> 显式配置内存上限（如分别限 2.5 GiB 和 1 GiB），可立刻释放约 3 GiB 不可回收内存，使 <span class="inline-code">MemAvailable</span> 回到 3 GiB 以上，Page Cache 抖动会立即停止。</li>
+          <li><strong>清理卡死的短生命周期任务</strong>：若需先无侵入降载，可临时暂停非核心批处理调度服务，避免卡在 <span class="inline-code">Dl</span> 状态的子进程持续占住内存。</li>
+        </ul>
+      </div>
+
+      <div class="plan-card longterm">
+        <h3 style="color:var(--ok);margin:0;">中长期防复发</h3>
+        <ul>
+          <li><strong>所有混部容器显式配置内存上限</strong>：特别是时序库、消息队列、关系型数据库，杜绝单组件默认按宿主机 60% 内存扩张。</li>
+          <li><strong>配置 4–8 GiB Swap（配 <span class="inline-code">vm.swappiness=10</span>）</strong>：允许内存短时冲峰时换出冷的堆内存，避免 0 Swap 下内核被迫疯狂淘汰热代码页导致整机雪崩。</li>
+          <li><strong>控制缓存服务高频快照持久化</strong>：低内存混部节点上，周期性 <span class="inline-code">fork()</span> 写盘的 COW 内存尖刺与海量磁盘写入极易成为压垮 Page Cache 的导火索。</li>
+          <li><strong>升配至 32 GiB 或拆分有状态节点</strong>：15 GiB 承载时序库 + 队列 + 关系库 + 文档库 + 缓存与十余个业务服务已无安全余量。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <a href="/">← 返回 LFN 首页</a> · <a href="/archives/">归档</a> · <a href="/tags/%E8%BF%90%E7%BB%B4/">更多运维文章</a>
+  </footer>
+</main>
+
+<script>
+(function() {
+  const root = document.documentElement;
+  const btn = document.getElementById('themeToggle');
+  const icon = document.getElementById('themeIcon');
+  const label = document.getElementById('themeLabel');
+
+  function applyTheme(theme) {
+    root.setAttribute('data-theme', theme);
+    if (theme === 'dark') {
+      icon.textContent = '☀️';
+      label.textContent = '浅色';
+    } else {
+      icon.textContent = '🌙';
+      label.textContent = '深色';
+    }
+  }
+
+  function safeGetStorage(k) {
+    try { return window.localStorage.getItem(k); } catch (e) { return null; }
+  }
+  function safeSetStorage(k, v) {
+    try { window.localStorage.setItem(k, v); } catch (e) {}
+  }
+
+  const urlTheme = new URLSearchParams(window.location.search).get('theme');
+  const saved = safeGetStorage('lfn-highload-theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  applyTheme(urlTheme || saved || (prefersDark ? 'dark' : 'light'));
+
+  btn.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    safeSetStorage('lfn-highload-theme', next);
+    applyTheme(next);
+  });
+
+  const nodeData = {
+    entry: {
+      title: '1. 全局快照定性（30 秒内分清 CPU 还是 IO）',
+      tag: 'Step 1 · 入口',
+      desc: '先用 uptime、nproc、vmstat、free 采集全局快照，避免一上来就盲目按 CPU 排序排查。',
+      cmd: 'uptime && nproc && free -h<br>vmstat 1 3',
+      signal: '盯 <code>r</code>（运行队列）vs <code>b</code>（D 状态阻塞队列），以及 <code>us/sy</code> vs <code>wa</code>。',
+      actual: '8 核 Load 49.59；<code>b=18~21</code>，<code>wa=48%~70%</code>，<code>bi=182 MB/s</code>，<code>Swap=0</code>。'
+    },
+    split: {
+      title: '2. 拉时间线 & 核对磁盘/内存水位',
+      tag: 'Step 2 · 趋势与硬件',
+      desc: '确认是长期高负载还是突发尖刺，并检查具体哪块磁盘队列饱和、内存是否长期贴近红线。',
+      cmd: 'sar -q | tail -n 15<br>sar -r | tail -n 15<br>iostat -xz 1 2',
+      signal: '对比突发前后 <code>ldavg-1</code>、<code>%memused</code>、<code>kbcached</code> 与磁盘 <code>avgqu-sz</code>。',
+      actual: '13:50 时 Load 仅 1.50；全天内存 99%；<code>vdb</code> 读 4,714 r/s、168 MB/s、<code>avgqu-sz=11.91</code>。'
+    },
+    cpu: {
+      title: '分支 A：CPU 算力或内核锁瓶颈（r 高 + us/sy 高）',
+      tag: 'CPU 分支',
+      desc: '当阻塞队列 b 接近 0、wa 很低，而 r 大于核数且 us 或 sy 很高时，直接进入线程级火焰图/性能分析。',
+      cmd: 'top -H -p &lt;pid&gt;<br>perf top -p &lt;pid&gt;<br>pidstat -w 1 3',
+      signal: '单核或多核 <code>us</code>/<code>sy</code> 持续接近 100%，上下文切换（<code>cswch/s</code>）激增。',
+      actual: '本案第一步已排除（<code>wa</code> 高达 70%，<code>b=21</code>，并非纯 CPU 算满）。'
+    },
+    singleio: {
+      title: '分支 B：单进程高磁盘 IO（b 高 + 个别进程读写暴增）',
+      tag: '单进程 IO 分支',
+      desc: '如果磁盘读/写几乎全部集中在 1–2 个进程，说明是业务慢查询扫表、日志暴写或存储 Compaction。',
+      cmd: 'sudo pidstat -d 2 2<br>sudo lsof -p &lt;pid&gt;',
+      signal: '单一进程 <code>kB_rd/s</code> 或 <code>kB_wr/s</code> 占掉整盘吞吐的绝大部分。',
+      actual: '本案并非单进程扫盘，但缓存服务周期性 <code>fork()</code> 快照写盘起到了诱因作用。'
+    },
+    thrash: {
+      title: '分支 C：b 高 + 全机读盘（Page Cache 抖动）',
+      tag: '本案命中路径',
+      desc: '当连 systemd 和监控采集 Agent 都在高频读盘并产生主缺页中断，同时 kswapd0 占用 CPU 时，说明整个系统可用内存耗尽、Page Cache 发生抖动。',
+      cmd: 'ps -eLo stat,wchan:24,comm<br>sudo pidstat -d -u 2 2',
+      signal: '大量不同进程卡在 <code>D</code> 状态（<code>blk_mq_get_tag</code> / <code>wait_on_page_bit_killable</code>），<code>kswapd0</code> 活跃。',
+      actual: '6+ 个常驻服务各读盘 10–29 MB/s，主缺页 <strong>506 次/s</strong>，<code>kswapd0</code> 占 5.91% sys。'
+    },
+    rootcause: {
+      title: '定量取证 & 抓出匿名内存大户与触发器',
+      tag: 'Step 4–5 · 闭环根因',
+      desc: '用 /proc/meminfo 和 /proc/vmstat 差值定量验证抖动，再按进程聚合 AnonRSS 找到超售源头与近期新进程。',
+      cmd: 'grep -E "AnonPages|Cached" /proc/meminfo<br>ps -eo pid,etimes,rss,comm --sort=etimes',
+      signal: '<code>AnonPages</code> 接近总内存、<code>pgsteal_kswapd</code> 与 <code>pgmajfault</code> 暴涨、核心服务未设内存上限。',
+      actual: '<code>AnonPages=13.4G</code>；<code>tsdb-storage</code>(4.85G)+<code>tsdb-query</code>(1.76G) 默认各 9G 上限；新拉起子进程击穿剩余缓存。'
+    }
+  };
+
+  const nodes = document.querySelectorAll('.node-clickable');
+  nodes.forEach(n => {
+    n.addEventListener('click', () => {
+      const key = n.getAttribute('data-node');
+      const d = nodeData[key];
+      if (!d) return;
+      nodes.forEach(x => x.classList.remove('active'));
+      document.querySelectorAll(`.node-clickable[data-node="${key}"]`).forEach(x => x.classList.add('active'));
+      document.getElementById('insTitle').textContent = d.title;
+      document.getElementById('insTag').textContent = d.tag;
+      document.getElementById('insDesc').innerHTML = d.desc;
+      document.getElementById('insCmd').innerHTML = d.cmd;
+      document.getElementById('insSignal').innerHTML = d.signal;
+      document.getElementById('insActual').innerHTML = d.actual;
+    });
+  });
+
+  const topTips = {
+    load: '<strong>load average: 87.71, 55.96, 26.61：</strong>1 分钟（87.71）远大于 5 分钟（55.96）和 15 分钟（26.61），说明负载在最近几分钟内急剧恶化；且远超 8 核上限，需立刻看下方 <code>wa</code> 与 <code>S</code> 列判断是 CPU 还是 IO 阻塞。',
+    sy: '<strong>6.0 sy（内核态 CPU）：</strong>结合下方 <code>kswapd0</code> 活跃，说明内核正在消耗 CPU 执行内存页扫描与回收。',
+    wa: '<strong>69.0 wa（iowait 69%）：</strong>最关键的分水岭信号。CPU 绝大部分时间在空等磁盘 IO 返回，此时只按 <code>%CPU</code> 排序无法定位根因。',
+    swap: '<strong>Swap: 0 total：</strong>机器未配置 Swap。一旦进程匿名内存接近物理上限，内核无法换出冷堆内存，只能疯狂回收正在使用的程序代码页，极易引发整机雪崩。',
+    avail: '<strong>623104 avail Mem（仅剩 ~608 MB）：</strong>15 GiB 机器的可用内存只剩 600 MB 左右，说明 Page Cache 已被挤压到临界阈值以下。',
+    state: '<strong>S 列出现大量 D 状态：</strong>多个完全不同的业务进程同时处于 <code>D</code>（不可中断睡眠），说明全机正在等待磁盘 IO 或缺页读盘。',
+    kswapd: '<strong>kswapd0 进入前排且状态为 D：</strong>正常机器上 <code>kswapd0</code> 几乎不可见；它一旦冲进前排消耗 CPU 或卡在 <code>D</code>，基本实锤内存页回收风暴。',
+    vm: '<strong>tsdb-storage (4.73g) + tsdb-query (1.72g)：</strong>在 <code>top</code> 里按大写 <code>M</code> 即可把它们排到最前，再按小写 <code>c</code> 可直接确认启动参数未配置内存限制。'
+  };
+
+  const hls = document.querySelectorAll('.hl');
+  const topNote = document.getElementById('topNote');
+  hls.forEach(el => {
+    el.addEventListener('click', () => {
+      const k = el.getAttribute('data-top');
+      hls.forEach(x => x.classList.remove('active'));
+      document.querySelectorAll(`.hl[data-top="${k}"]`).forEach(x => x.classList.add('active'));
+      if (topTips[k]) topNote.innerHTML = topTips[k];
+    });
+  });
+
+  const tabs = document.querySelectorAll('#cmdTabs .tab-btn');
+  const cards = document.querySelectorAll('#cmdGrid .cmd-card');
+  tabs.forEach(t => {
+    t.addEventListener('click', () => {
+      tabs.forEach(x => x.classList.remove('active'));
+      t.classList.add('active');
+      const f = t.getAttribute('data-filter');
+      cards.forEach(c => {
+        if (f === 'all' || c.getAttribute('data-cat') === f) {
+          c.classList.remove('hidden');
+        } else {
+          c.classList.add('hidden');
+        }
+      });
+    });
+  });
+
+  document.querySelectorAll('.copy-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      const text = b.getAttribute('data-copy');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          b.textContent = '已复制';
+          setTimeout(() => { b.textContent = '复制'; }, 1400);
+        });
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        b.textContent = '已复制';
+        setTimeout(() => { b.textContent = '复制'; }, 1400);
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>
