@@ -1106,6 +1106,105 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
         </svg>
       </div>
     </div>
+
+    <!-- Extended Case: Same Methodology, Different Outcome (Thrashing vs Periodic OOM) -->
+    <div class="card" style="margin-top:16px;">
+      <h3>延伸案例：同一套方法论，如何区分“持续抖动”与“周期性 OOM”？</h3>
+      <p style="font-size:13.5px;color:var(--text-secondary);margin:0 0 14px;">
+        同样是 <strong>8C / 15 GiB / 0 Swap</strong> 且核心存储组件未设内存上限的另一台分析节点，也出现了 Load 飙升至 <strong>92.60</strong>、平时长期维持 <strong>8–14</strong> 的现象。直接套用上面五步方法论，3 分钟就分辨出它与案例 A 的不同演化形态：
+      </p>
+      <div class="svg-wrap">
+        <svg class="diagram" viewBox="0 0 1040 245" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="案例A持续抖动与案例B周期性OOM横向对照图">
+          <defs>
+            <marker id="arr-cmp-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626" />
+            </marker>
+            <marker id="arr-cmp-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+            </marker>
+          </defs>
+
+          <!-- Shared Root -->
+          <rect x="14" y="74" width="166" height="96" rx="10" fill="var(--svg-node)" stroke="#2563eb" stroke-width="2" />
+          <text x="97" y="100" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">相同底座隐患</text>
+          <text x="97" y="121" text-anchor="middle" font-size="11" fill="var(--accent)" font-family="monospace">8C / 15 GiB / 0 Swap</text>
+          <text x="97" y="140" text-anchor="middle" font-size="11" fill="var(--svg-sub)">存储组件未设内存上限</text>
+          <text x="97" y="157" text-anchor="middle" font-size="11" fill="var(--svg-sub)">默认按物理机 60–90% 扩张</text>
+
+          <!-- Fork arrows -->
+          <path d="M 180 104 C 210 104, 210 58, 240 58" stroke="#dc2626" stroke-width="2" fill="none" marker-end="url(#arr-cmp-r)" />
+          <path d="M 180 140 C 210 140, 210 186, 240 186" stroke="#d97706" stroke-width="2" fill="none" marker-end="url(#arr-cmp-a)" />
+
+          <!-- Case A row -->
+          <rect x="244" y="18" width="236" height="80" rx="10" fill="var(--danger-soft)" stroke="#dc2626" stroke-width="1.8" />
+          <text x="362" y="42" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--danger)">案例 A：卡在 89% 未触发 OOM</text>
+          <text x="362" y="62" text-anchor="middle" font-size="11" fill="var(--svg-text)">AnonPages 13.4G，Cached 仅 630M</text>
+          <text x="362" y="80" text-anchor="middle" font-size="11" fill="var(--svg-sub)">kswapd0 持续高速回收代码页</text>
+
+          <path d="M 480 58 L 512 58" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-cmp-r)" />
+
+          <rect x="516" y="18" width="236" height="80" rx="10" fill="var(--svg-node)" stroke="#dc2626" stroke-width="1.6" />
+          <text x="634" y="42" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">关键指纹（持续抖动）</text>
+          <text x="634" y="62" text-anchor="middle" font-size="11" font-family="monospace" fill="var(--danger)">pgmajfault 506/s · wa 70%</text>
+          <text x="634" y="80" text-anchor="middle" font-size="11" fill="var(--svg-sub)">dmesg 无近期 OOM · 全机卡 D</text>
+
+          <path d="M 752 58 L 784 58" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-cmp-r)" />
+
+          <rect x="788" y="18" width="236" height="80" rx="10" fill="var(--svg-node)" stroke="#dc2626" stroke-width="1.6" />
+          <text x="906" y="42" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">表象：Load 死锁在 90+</text>
+          <text x="906" y="62" text-anchor="middle" font-size="11" fill="var(--svg-sub)">不干预不会自行恢复</text>
+          <text x="906" y="80" text-anchor="middle" font-size="11" fill="var(--svg-sub)">必须释放内存打破缺页循环</text>
+
+          <!-- Case B row -->
+          <rect x="244" y="146" width="236" height="80" rx="10" fill="var(--warn-soft)" stroke="#d97706" stroke-width="1.8" />
+          <text x="362" y="170" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--warn)">案例 B：直接冲破 100% 触发 OOM</text>
+          <text x="362" y="190" text-anchor="middle" font-size="11" fill="var(--svg-text)">olap-engine 默认限额 90% (13.5G)</text>
+          <text x="362" y="208" text-anchor="middle" font-size="11" fill="var(--svg-sub)">涨到 7.6–8.3G 即打穿整机内存</text>
+
+          <path d="M 480 186 L 512 186" stroke="#d97706" stroke-width="2" marker-end="url(#arr-cmp-a)" />
+
+          <rect x="516" y="146" width="236" height="80" rx="10" fill="var(--svg-node)" stroke="#d97706" stroke-width="1.6" />
+          <text x="634" y="170" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">关键指纹（直接回收 + OOM）</text>
+          <text x="634" y="190" text-anchor="middle" font-size="11" font-family="monospace" fill="var(--warn)">pgscand/s 7,155/s · cs 66k/s</text>
+          <text x="634" y="208" text-anchor="middle" font-size="11" fill="var(--svg-sub)">dmesg 24h 内 4 次 OOM Killer</text>
+
+          <path d="M 752 186 L 784 186" stroke="#d97706" stroke-width="2" marker-end="url(#arr-cmp-a)" />
+
+          <rect x="788" y="146" width="236" height="80" rx="10" fill="var(--svg-node)" stroke="#d97706" stroke-width="1.6" />
+          <text x="906" y="170" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--svg-text)">表象：锯齿状峰值 92.6 + 脉冲</text>
+          <text x="906" y="190" text-anchor="middle" font-size="11" fill="var(--svg-sub)">OOM 杀后短暂回落，几小时复发</text>
+          <text x="906" y="208" text-anchor="middle" font-size="11" fill="var(--svg-sub)">5 并发 ebpf-profiler 叠 1.1G 脉冲</text>
+        </svg>
+      </div>
+      <div class="table-wrap" style="margin-top:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:18%;">排查步骤</th>
+              <th style="width:41%;">案例 B 现场证据（已脱密）</th>
+              <th style="width:41%;">结论与精准治理动作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Step 1–2</strong><br>快照与趋势</td>
+              <td><code>sar -q</code> 14:20 5 分钟负载冲到 <strong>92.60</strong>；平时 Load 8–14、<code>%iowait</code> 12%–17%，上下文切换 <code>66k/s</code>。</td>
+              <td>并非持续死锁，而是每隔几小时出现一次剧烈尖刺，叠加周期性脉冲负载。</td>
+            </tr>
+            <tr>
+              <td><strong>Step 3–4</strong><br>内核与分页</td>
+              <td><code>dmesg -T</code> 24h 内连续 4 次 <code>Out of memory: Killed process (olap-engine)</code>（<code>anon-rss</code> 7.64–8.27 GiB）；同期 <code>sar -B</code> 直接内存回收 <code>pgscand/s</code> 飙至 <strong>7,155/s</strong>。</td>
+              <td>因为同机 <code>olap-coordinator</code>（4.13G）+ 周期性 5 并发 <code>ebpf-profiler</code>（瞬时 1.1G）+ 采集器已占 ~6.1G，引擎涨到 8G 就触发宿主机 OOM，根本来不及走自身 13.5G 淘汰线。</td>
+            </tr>
+            <tr>
+              <td><strong>Step 5</strong><br>收敛与止血</td>
+              <td>检查引擎配置：容器未设 <code>memory</code> 上限，配置文件既无 <code>mem_limit</code>，JNI 堆还写着 <code>-Xmx15g</code>。</td>
+              <td>不动上层观测采样，直接把 <code>olap-coordinator</code> 堆从 3G 收到 2G，给 <code>olap-engine</code> 显式配置 <code>mem_limit = 6G</code>（JNI 收到 1G），让引擎在 6G 边界自主回收，彻底阻断宿主机 OOM 循环。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </section>
 
   <!-- SECTION 4: COMMAND CHEATSHEET -->
