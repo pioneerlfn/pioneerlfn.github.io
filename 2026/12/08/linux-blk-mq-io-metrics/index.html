@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="description" content="不靠模糊类比，从 Linux Block 层 blk-mq 多队列、bio 与 request、hctx 2×64 槽位到 NVMe/virtio-blk 驱动层 SQ/CQ 与硬件通道，配 2 张原生交互式原理图，彻底讲透 await、avgqu-sz、%util、wa 与 D 状态 wchan。" />
+<title>看懂 Linux 磁盘 IO：blk-mq 多队列、Tag 槽位与 %util 陷阱 | LFN</title>
+<link rel="icon" href="/favicon.ico" />
+<style>
+  :root {
+    --paper: #faf8f4;
+    --paper-elevated: #ffffff;
+    --paper-subtle: #f2efe9;
+    --paper-code: #1c1917;
+    --ink: #1c1917;
+    --ink-2: #44403c;
+    --ink-muted: #78716c;
+    --rule: rgba(28, 25, 23, 0.12);
+    --rule-strong: rgba(28, 25, 23, 0.22);
+
+    --blue: #1d4ed8;
+    --blue-soft: rgba(29, 78, 216, 0.08);
+    --amber: #b45309;
+    --amber-soft: rgba(180, 83, 9, 0.09);
+    --red: #be123c;
+    --red-soft: rgba(190, 18, 60, 0.08);
+    --green: #047857;
+    --green-soft: rgba(4, 120, 87, 0.08);
+
+    --svg-bg: #ffffff;
+    --svg-panel: #faf8f4;
+    --svg-cell: #f2efe9;
+
+    --serif: Georgia, "Songti SC", "STSong", "Noto Serif SC", "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  [data-theme="dark"] {
+    --paper: #121110;
+    --paper-elevated: #191816;
+    --paper-subtle: #22201d;
+    --paper-code: #0c0b0a;
+    --ink: #edeae4;
+    --ink-2: #c8c3ba;
+    --ink-muted: #8f8a82;
+    --rule: rgba(237, 234, 228, 0.11);
+    --rule-strong: rgba(237, 234, 228, 0.22);
+
+    --blue: #60a5fa;
+    --blue-soft: rgba(96, 165, 250, 0.13);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #fb7185;
+    --red-soft: rgba(251, 113, 133, 0.13);
+    --green: #34d399;
+    --green-soft: rgba(52, 211, 153, 0.13);
+
+    --svg-bg: #171614;
+    --svg-panel: #1f1d1a;
+    --svg-cell: #292622;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; overflow-x: clip; }
+  body {
+    margin: 0;
+    overflow-x: clip;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15.5px;
+    line-height: 1.8;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Minimal Masthead */
+  .masthead {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--paper) 92%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--rule);
+  }
+  .masthead-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand-row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-home {
+    font-family: var(--serif);
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    text-decoration: none;
+    padding-right: 12px;
+    border-right: 1px solid var(--rule-strong);
+  }
+  .brand-home:hover { color: var(--blue); }
+  .brand-section {
+    font-size: 13px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .theme-toggle {
+    border: 1px solid var(--rule-strong);
+    background: transparent;
+    color: var(--ink-2);
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .theme-toggle:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+
+  /* Editorial Two-Column Shell */
+  .shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 44px 24px 88px;
+    display: grid;
+    grid-template-columns: minmax(0, 880px) 200px;
+    gap: 48px;
+    align-items: start;
+  }
+  article { min-width: 0; }
+
+  /* Reading measure for prose, wider measure for schematics */
+  .measure { max-width: 740px; width: 100%; }
+  .figure { max-width: 100%; }
+  .table-wrap { max-width: 100%; }
+  .cmd-block { max-width: 100%; }
+
+  /* Header */
+  .kicker {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--red);
+    margin-bottom: 12px;
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 34px;
+    line-height: 1.28;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    margin: 0 0 14px;
+    color: var(--ink);
+  }
+  .deck {
+    font-size: 16.5px;
+    line-height: 1.75;
+    color: var(--ink-2);
+    margin: 0 0 26px;
+  }
+
+  /* Conclusion strip (left accent rule, no heavy box) */
+  .verdict {
+    border-left: 3px solid var(--red);
+    padding: 4px 0 4px 20px;
+    margin: 0 0 40px;
+  }
+  .verdict-label {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--red);
+    margin-bottom: 8px;
+  }
+  .verdict ol {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--ink);
+    font-size: 15px;
+  }
+  .verdict li { margin-bottom: 8px; }
+  .verdict li:last-child { margin-bottom: 0; }
+
+  /* Headings & Dividers */
+  section {
+    padding-top: 34px;
+    margin-top: 34px;
+    border-top: 1px solid var(--rule);
+    scroll-margin-top: 72px;
+  }
+  section:first-of-type {
+    margin-top: 0;
+    padding-top: 28px;
+  }
+  h2 {
+    font-family: var(--serif);
+    font-size: 24px;
+    line-height: 1.35;
+    margin: 0 0 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .sec-idx {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  h3 {
+    font-size: 16.5px;
+    line-height: 1.45;
+    margin: 26px 0 10px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  p { margin: 0 0 14px; color: var(--ink-2); }
+  ul, ol { margin: 0 0 16px; padding-left: 20px; color: var(--ink-2); }
+  li { margin-bottom: 6px; }
+  strong { color: var(--ink); }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.87em;
+    background: var(--paper-subtle);
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    color: var(--ink);
+  }
+
+  /* Schematic Figure Frame (clean hairline, generous padding) */
+  .figure {
+    margin: 24px 0 28px;
+    background: var(--svg-bg);
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .figure-bar {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--paper-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .figure-caption-top {
+    font-family: var(--mono);
+    font-weight: 700;
+    color: var(--ink);
+    font-size: 12px;
+  }
+  .figure-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .figure-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink-2);
+  }
+  .figure-controls input[type="range"] {
+    width: 120px;
+    accent-color: var(--blue);
+    cursor: pointer;
+  }
+  .btn-chip {
+    border: 1px solid var(--rule-strong);
+    background: var(--paper-elevated);
+    color: var(--red);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .btn-chip:hover { border-color: var(--red); }
+  .figure-body {
+    padding: 14px 16px;
+    overflow-x: auto;
+  }
+  .figure-body svg {
+    display: block;
+    width: 100%;
+    min-width: 680px;
+    height: auto;
+  }
+  .figure-foot {
+    padding: 9px 16px;
+    border-top: 1px solid var(--rule);
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    background: var(--paper-subtle);
+  }
+
+  /* Formula display */
+  .formula-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin: 18px 0 22px;
+  }
+  .formula-item {
+    border-top: 2px solid var(--ink);
+    padding: 12px 0 4px;
+  }
+  .formula-name {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 6px;
+  }
+  .formula-expr {
+    font-family: var(--mono);
+    font-size: 13.5px;
+    color: var(--blue);
+    background: var(--blue-soft);
+    padding: 8px 10px;
+    border-radius: 6px;
+    margin-bottom: 8px;
+    overflow-x: auto;
+  }
+  .formula-note {
+    font-size: 13.5px;
+    color: var(--ink-2);
+    margin: 0;
+  }
+
+  /* Tables (clean booktabs style — horizontal rules only) */
+  .table-wrap {
+    overflow-x: auto;
+    margin: 18px 0 24px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    border-top: 1.5px solid var(--ink);
+    border-bottom: 1.5px solid var(--ink);
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  th {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Code blocks */
+  .cmd-block {
+    margin: 14px 0 18px;
+    border-radius: 8px;
+    background: var(--paper-code);
+    color: #e7e5e4;
+    overflow: hidden;
+  }
+  .cmd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.09);
+    font-size: 12px;
+    color: #a8a29e;
+    font-family: var(--mono);
+  }
+  .copy-btn {
+    border: 1px solid rgba(255,255,255,0.2);
+    background: transparent;
+    color: #e7e5e4;
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: rgba(255,255,255,0.1); }
+  .cmd-block pre {
+    margin: 0;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .cmd-block code {
+    background: transparent;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+  }
+
+  /* Minimal Sticky TOC (no card box, left hairline only) */
+  .toc {
+    position: sticky;
+    top: 76px;
+    padding-left: 14px;
+    border-left: 1px solid var(--rule);
+  }
+  .toc-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 10px;
+  }
+  .toc ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .toc li { margin-bottom: 6px; }
+  .toc a {
+    display: block;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--ink-muted);
+    text-decoration: none;
+    padding: 2px 0;
+    transition: color 0.15s;
+  }
+  .toc a:hover { color: var(--ink); }
+  .toc a.active {
+    color: var(--red);
+    font-weight: 600;
+  }
+
+  footer {
+    margin-top: 56px;
+    padding-top: 20px;
+    border-top: 1px solid var(--rule);
+    font-size: 13px;
+    color: var(--ink-muted);
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  footer a { color: var(--ink-2); text-decoration: none; }
+  footer a:hover { color: var(--blue); text-decoration: underline; }
+
+  @media (max-width: 1080px) {
+    .shell {
+      grid-template-columns: minmax(0, 100%);
+      gap: 24px;
+      padding-top: 28px;
+    }
+    .toc {
+      position: static;
+      order: -1;
+      border-left: none;
+      border-bottom: 1px solid var(--rule);
+      padding: 0 0 14px;
+    }
+    .toc ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+    }
+    .toc li { margin-bottom: 0; }
+  }
+  @media (max-width: 640px) {
+    h1 { font-size: 26px; }
+    h2 { font-size: 20px; }
+    .formula-grid { grid-template-columns: 1fr; }
+    .shell { padding: 20px 16px 64px; }
+    .masthead-inner { padding: 10px 16px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand-row">
+      <a class="brand-home" href="/">LFN</a>
+      <span class="brand-section">Linux 磁盘 IO · blk-mq 多队列与指标原理</span>
+    </div>
+    <button class="theme-toggle" id="themeToggle" type="button">深色模式</button>
+  </div>
+</header>
+
+<div class="shell">
+  <article id="top">
+    <div class="measure">
+      <div class="kicker">2026-12-08 · Linux Kernel &amp; Storage I/O</div>
+      <h1>看懂 Linux 磁盘 IO：<code>blk-mq</code> 多队列、Tag 槽位与 <code>%util</code> 陷阱</h1>
+      <p class="deck">
+        这篇文章不是从教科书目录开始的，而是从前一天排查一台 Load 飙到 90 的机器后，一连串没放过的追问一路聊出来的。
+      </p>
+
+      <p>
+        前一篇复盘里，那台 8 核机器因为 0 Swap 下的 Page Cache 抖动，大量线程卡在 <code>D</code> 状态（<code>wchan</code> 显示 <code>blk_mq_get_tag</code>），而 <code>iostat -xz 1</code> 甩出了这样一组让人疑惑的数字：数据盘读 IOPS 达到 <code>4,714 r/s</code>、<code>avgqu-sz = 11.91</code>、<code>await = 2.46 ms</code>，但 <strong><code>%util</code> 却只有 <code>57.2%</code></strong>。
+      </p>
+      <p>
+        复盘结束后，顺着这几个数字往下刨根问底，五个很自然的问题一个接一个冒了出来：
+      </p>
+      <ol>
+        <li><code>avgqu-sz</code> 和 <code>await</code> 到底是怎么算出来的？</li>
+        <li><code>top</code> 里那个百分比不也是 <code>await</code> 吗？（其实那是 <code>wa</code>，完全是两个视角）</li>
+        <li>为什么 <code>%util</code> 才 57%，队列却已经深到 11.91？“多队列磁盘”到底长什么样？</li>
+        <li>Linux 块层里的 <code>bio</code> 和 <code>request</code> 谁占槽位？<code>hctx</code> 的 <code>2×64</code> 个 Tag 和驱动层的 <code>SQ</code> 队列怎么对应？</li>
+        <li>所以线程卡在 <code>D</code> 状态，就是拿着 <code>bio</code> 拿不到 <code>request</code> 槽位挂起了吗？</li>
+      </ol>
+      <p>
+        把这五个问题顺着 Linux Block 层、设备驱动层和硬件层一路画通，磁盘 IO 那些平时模棱两可的指标就全对上号了。先给三条可直接带走的结论，下面再展开两张交互图与细节。
+      </p>
+
+      <div class="verdict">
+        <div class="verdict-label">核心结论（先说结果）</div>
+        <ol>
+          <li><strong>看磁盘忙不忙，不要只看 <code>%util</code></strong>：现代 NVMe SSD 与云盘支持多队列并发，<code>%util</code> 只统计“至少有 1 个请求在途的时间占比”。高并发突发时 <code>%util</code> 可能只有 50%，但队列深度已经打满；低并发串行时 <code>%util</code> 100%，但磁盘 7/8 的并发通道都在空转。必须联合看 <strong><code>await</code>（单次耗时 ms）+ <code>avgqu-sz</code>（平均在途队列深度）</strong>。</li>
+          <li><strong><code>bio</code> 与 <code>request</code> 的槽位关系</strong>：文件系统提交的是 <code>bio</code>；进入 <code>blk-mq</code> 后先入 Per-CPU 软件队列 <code>ctx</code>，再向绑定的硬件派发队列 <code>hctx</code> 申请一个空闲 <code>request</code> Tag（与驱动层 SQ 命令槽位 <code>cid</code> <strong>1:1 对应</strong>）。Tag 全被占满时，新来的线程直接挂起在 <code>blk_mq_get_tag</code> 进入 <code>D</code> 状态。</li>
+          <li><strong><code>top</code> 的 <code>wa</code> 与 <code>iostat</code> 的 <code>await</code> 不是一回事</strong>：<code>wa</code>（<code>%iowait</code>）是 CPU 空闲且在等 IO 的时间百分比；<code>await</code> 是磁盘平均单次 IO 耗时（毫秒）。CPU 很忙时 <code>wa</code> 会被压得很低，哪怕磁盘 <code>await</code> 已经飙到 200 ms。</li>
+        </ol>
+      </div>
+    </div>
+
+    <!-- SECTION 01 -->
+    <section id="layers">
+      <div class="measure">
+        <h2><span class="sec-idx">01</span>一次磁盘 IO 走过哪四层？（<code>blk-mq</code> 全链路）</h2>
+        <p>
+          早期 Linux 块层只有一条全局请求队列，所有 CPU 核提交 IO 都要抢同一把全局自旋锁。在多核 CPU 与高并发 NVMe / 云盘时代，这把锁本身就会成为瓶颈。现代 Linux 的 <strong><code>blk-mq</code>（Multi-Queue Block IO Queueing）</strong> 把块层拆成两级多队列：
+        </p>
+        <ul>
+          <li><strong>CPU → 软件队列 <code>ctx</code>（1:1）</strong>：每个 CPU 核独享一条软件队列，负责接收 <code>bio</code>、做相邻扇区合并，核间无锁竞争。</li>
+          <li><strong>软件队列 <code>ctx</code> → 硬件派发队列 <code>hctx</code>（N:1 或 1:1）</strong>：如果设备支持的硬件队列少于 CPU 核数（如图中 4 CPU + 2 条队列），多个 <code>ctx</code> 共享一条 <code>hctx</code>；若物理 NVMe 支持的队列数 ≥ CPU 核数，则直接 1:1 绑定。</li>
+          <li><strong>硬件派发队列 <code>hctx</code> ↔ 驱动提交队列 <code>SQ</code>（1:1）</strong>：每条 <code>hctx</code> 预先分配固定数量的 <code>struct request</code>（靠 <strong>Tag 编号 <code>0..63</code></strong> 索引）。下发时，<code>Tag #k</code> 直接作为命令 ID（<code>cid = k</code>）写入驱动层 <code>SQ</code> 并敲 Doorbell；硬件执行完毕后写回 <code>CQ</code> 并触发 MSI-X 中断，驱动据此精准释放 <code>hctx</code> 的 <code>Tag #k</code>。</li>
+        </ul>
+      </div>
+
+      <!-- Interactive Figure 1 -->
+      <div class="figure">
+        <div class="figure-bar">
+          <span class="figure-caption-top">图 1 · Linux 磁盘 IO 四层架构（4 CPU · ctx → hctx 2×64 ↔ SQ 2×64）</span>
+          <div class="figure-controls">
+            <label>
+              在途 request
+              <input id="inflight" type="range" min="0" max="128" value="24" />
+            </label>
+            <span id="inflightText" style="font-family:var(--mono);font-weight:700;">24 / 128</span>
+            <button id="btnFull" class="btn-chip" type="button">模拟打满</button>
+          </div>
+        </div>
+        <div class="figure-body">
+          <svg viewBox="0 0 860 486" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Linux blk-mq 全链路四层与 2x64 槽位交互图">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-muted)" />
+              </marker>
+              <marker id="arr-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--blue)" />
+              </marker>
+              <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--green)" />
+              </marker>
+            </defs>
+
+            <!-- Layer 1 -->
+            <rect x="8" y="4" width="668" height="48" rx="7" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="20" y="20" font-size="12" font-weight="700" fill="var(--ink-muted)">应用层 / VFS 文件系统（Page Cache 未命中 → 提交 bio）</text>
+            <rect x="24" y="26" width="142" height="20" rx="4" fill="var(--svg-bg)" stroke="var(--rule-strong)" />
+            <text x="95" y="40" text-anchor="middle" font-size="11.5" fill="var(--ink)">CPU 0 read()</text>
+            <rect x="184" y="26" width="142" height="20" rx="4" fill="var(--svg-bg)" stroke="var(--rule-strong)" />
+            <text x="255" y="40" text-anchor="middle" font-size="11.5" fill="var(--ink)">CPU 1 pread()</text>
+            <rect x="344" y="26" width="142" height="20" rx="4" fill="var(--svg-bg)" stroke="var(--rule-strong)" />
+            <text x="415" y="40" text-anchor="middle" font-size="11.5" fill="var(--ink)">CPU 2 缺页读盘</text>
+            <rect x="504" y="26" width="156" height="20" rx="4" fill="var(--svg-bg)" stroke="var(--rule-strong)" />
+            <text x="582" y="40" text-anchor="middle" font-size="11.5" fill="var(--ink)">CPU 3 write()</text>
+
+            <path d="M 95 46 L 95 72" stroke="var(--blue)" stroke-width="1.5" marker-end="url(#arr-b)" />
+            <path d="M 255 46 L 255 72" stroke="var(--blue)" stroke-width="1.5" marker-end="url(#arr-b)" />
+            <path d="M 415 46 L 415 72" stroke="var(--blue)" stroke-width="1.5" marker-end="url(#arr-b)" />
+            <path d="M 582 46 L 582 72" stroke="var(--blue)" stroke-width="1.5" marker-end="url(#arr-b)" />
+
+            <!-- Layer 2 -->
+            <rect x="8" y="72" width="668" height="184" rx="7" fill="var(--svg-panel)" stroke="var(--blue)" stroke-width="1.5" />
+            <text x="20" y="90" font-size="12" font-weight="700" fill="var(--blue)">Linux Block 层（blk-mq）</text>
+            <text x="176" y="90" font-size="12" fill="var(--ink-muted)">Per-CPU 软件队列 ctx (N:1) → 硬件派发队列 hctx（点击任意格子高亮对应 SQ）</text>
+
+            <rect x="24" y="99" width="142" height="24" rx="5" fill="var(--svg-bg)" stroke="var(--blue)" stroke-width="1" />
+            <text x="95" y="115" text-anchor="middle" font-size="12" fill="var(--ink)">软件队列 ctx 0</text>
+            <rect x="184" y="99" width="142" height="24" rx="5" fill="var(--svg-bg)" stroke="var(--blue)" stroke-width="1" />
+            <text x="255" y="115" text-anchor="middle" font-size="12" fill="var(--ink)">软件队列 ctx 1</text>
+            <rect x="344" y="99" width="142" height="24" rx="5" fill="var(--svg-bg)" stroke="var(--blue)" stroke-width="1" />
+            <text x="415" y="115" text-anchor="middle" font-size="12" fill="var(--ink)">软件队列 ctx 2</text>
+            <rect x="504" y="99" width="156" height="24" rx="5" fill="var(--svg-bg)" stroke="var(--blue)" stroke-width="1" />
+            <text x="582" y="115" text-anchor="middle" font-size="12" fill="var(--ink)">软件队列 ctx 3</text>
+
+            <path d="M 95 123 L 145 150" stroke="var(--amber)" stroke-width="1.6" marker-end="url(#arr)" />
+            <path d="M 255 123 L 205 150" stroke="var(--amber)" stroke-width="1.6" marker-end="url(#arr)" />
+            <text x="175" y="142" text-anchor="middle" font-size="11" fill="var(--ink-muted)">N:1 申请 Tag</text>
+
+            <path d="M 415 123 L 465 150" stroke="var(--amber)" stroke-width="1.6" marker-end="url(#arr)" />
+            <path d="M 582 123 L 535 150" stroke="var(--amber)" stroke-width="1.6" marker-end="url(#arr)" />
+            <text x="502" y="142" text-anchor="middle" font-size="11" fill="var(--ink-muted)">N:1 申请 Tag</text>
+
+            <rect id="hctx0Box" x="24" y="154" width="302" height="92" rx="6" fill="var(--svg-bg)" stroke="var(--amber)" stroke-width="1.4" />
+            <text x="34" y="170" font-size="12" font-weight="700" fill="var(--ink)">hctx 0 — Tag 0..63 (request 槽位)</text>
+            <text id="hctx0Count" x="316" y="170" text-anchor="end" font-size="12" font-family="monospace" fill="var(--amber)">12/64</text>
+            <g id="hctx0Grid"></g>
+
+            <rect id="hctx1Box" x="344" y="154" width="316" height="92" rx="6" fill="var(--svg-bg)" stroke="var(--amber)" stroke-width="1.4" />
+            <text x="354" y="170" font-size="12" font-weight="700" fill="var(--ink)">hctx 1 — Tag 0..63 (request 槽位)</text>
+            <text id="hctx1Count" x="650" y="170" text-anchor="end" font-size="12" font-family="monospace" fill="var(--amber)">12/64</text>
+            <g id="hctx1Grid"></g>
+
+            <!-- 1:1 Mapping -->
+            <path d="M 145 246 L 145 276" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#arr-b)" />
+            <text x="137" y="265" text-anchor="end" font-size="11.5" fill="var(--blue)">1:1 cid=Tag 下发</text>
+            <path d="M 205 276 L 205 246" stroke="var(--green)" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#arr-g)" />
+            <text x="213" y="265" font-size="11.5" fill="var(--green)">CQ 中断释放 Tag</text>
+
+            <path d="M 472 246 L 472 276" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#arr-b)" />
+            <text x="464" y="265" text-anchor="end" font-size="11.5" fill="var(--blue)">1:1 cid=Tag 下发</text>
+            <path d="M 532 276 L 532 246" stroke="var(--green)" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#arr-g)" />
+            <text x="540" y="265" font-size="11.5" fill="var(--green)">CQ 中断释放 Tag</text>
+
+            <!-- Layer 3 -->
+            <rect x="8" y="276" width="668" height="128" rx="7" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="20" y="294" font-size="12" font-weight="700" fill="var(--ink-muted)">设备驱动层（NVMe / virtio-blk）— SQ 与 hctx 1:1 对应（每条 SQ 深度 = 64）+ 对应 CQ</text>
+
+            <rect id="sq0Box" x="24" y="302" width="302" height="94" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="34" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ0 — 64 命令槽位 (cid 0..63) + CQ0</text>
+            <g id="sq0Grid"></g>
+
+            <rect id="sq1Box" x="344" y="302" width="316" height="94" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="354" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ1 — 64 命令槽位 (cid 0..63) + CQ1</text>
+            <g id="sq1Grid"></g>
+
+            <path d="M 175 396 L 175 422" stroke="var(--ink-muted)" stroke-width="1.8" marker-end="url(#arr)" />
+            <text x="184" y="413" font-size="11.5" fill="var(--ink-muted)">写 Doorbell</text>
+            <path d="M 502 396 L 502 422" stroke="var(--ink-muted)" stroke-width="1.8" marker-end="url(#arr)" />
+            <text x="511" y="413" font-size="11.5" fill="var(--ink-muted)">写 Doorbell</text>
+
+            <!-- Layer 4 -->
+            <rect x="8" y="422" width="668" height="54" rx="7" fill="var(--svg-panel)" stroke="var(--green)" stroke-width="1.4" />
+            <text x="20" y="440" font-size="12" font-weight="700" fill="var(--green)">硬件层（NVMe SSD 多通道 Flash Die / 云盘分布式后端）</text>
+            <text x="20" y="463" font-size="12" fill="var(--ink)">并发通道 Die 0 ｜ 并发通道 Die 1 ｜ 并发通道 Die 2 ｜ 并发通道 Die N（DMA 完成后写 CQ 触发 MSI-X）</text>
+
+            <!-- Right annotations -->
+            <path d="M 686 78 L 700 78 L 700 470 L 686 470" fill="none" stroke="var(--red)" stroke-width="2" />
+            <rect x="708" y="78" width="144" height="74" rx="6" fill="var(--svg-panel)" stroke="var(--red)" stroke-width="1.2" />
+            <text x="718" y="98" font-size="12" font-weight="700" fill="var(--red)">t1 → t2 统计区间</text>
+            <text x="718" y="117" font-size="12" fill="var(--ink)">await = 平均耗时</text>
+            <text x="718" y="136" font-size="12" fill="var(--ink)">avgqu-sz = 在途数</text>
+
+            <rect id="tagStatusBox" x="708" y="166" width="144" height="122" rx="6" fill="var(--svg-panel)" stroke="var(--amber)" stroke-width="1.2" />
+            <text id="tagStatusTitle" x="718" y="186" font-size="12" font-weight="700" fill="var(--amber)">2×64 一一对应</text>
+            <text x="718" y="206" font-size="12" fill="var(--ink-muted)">ctx → hctx：N:1</text>
+            <text x="718" y="224" font-size="12" fill="var(--ink-muted)">hctx ↔ SQ：1:1</text>
+            <text id="tagLine3" x="718" y="246" font-size="12" fill="var(--green)">状态：有空闲槽位</text>
+            <text id="tagLine4" x="718" y="264" font-size="12" fill="var(--ink-muted)">新 bio 立即拿到 Tag</text>
+
+            <rect x="708" y="302" width="144" height="86" rx="6" fill="var(--svg-panel)" stroke="var(--blue)" stroke-width="1.2" />
+            <text x="718" y="322" font-size="12" font-weight="700" fill="var(--blue)">当前选中槽位</text>
+            <text id="selInfo1" x="718" y="342" font-size="12" font-family="monospace" fill="var(--ink)">hctx0 Tag #0</text>
+            <text id="selInfo2" x="718" y="360" font-size="12" font-family="monospace" fill="var(--ink)">↔ SQ0 cid #0</text>
+            <text id="selInfo3" x="718" y="378" font-size="11.5" fill="var(--ink-muted)">状态：在途 request</text>
+          </svg>
+        </div>
+        <div class="figure-foot">
+          操作提示：拖动右上角滑块至 <code>128 / 128</code> 或点「模拟打满」，观察 <code>hctx</code> 与 <code>SQ</code> 槽位同步耗尽并触发 <code>blk_mq_get_tag</code>；点击任意格子可高亮上下对应的同一编号。
+        </div>
+      </div>
+
+      <div class="measure">
+        <h3><code>bio</code> 和 <code>request</code> 到底什么关系？</h3>
+        <p>
+          上层文件系统向下提交的是 <code>bio</code>（Block I/O 描述符）。进入 <code>blk-mq</code> 后，内核会先尝试把新来的 <code>bio</code> 合并到队列中扇区相邻的已有 <code>request</code> 上（因此一个 <code>request</code> 可以挂多个 <code>bio</code>）；合并不了时，才必须调用 <code>blk_mq_get_tag()</code> 向 <code>hctx</code> 申请一个空闲 Tag 编号，取出预先分配好的 <code>struct request</code> 槽位，再装入 <code>bio</code> 往下派发。
+        </p>
+        <p>
+          一句话总结：<strong>线程手里拿着待提交的 <code>bio</code>，排队等的是 <code>request</code> 的 Tag 槽位。</strong>
+        </p>
+      </div>
+    </section>
+
+    <!-- SECTION 02 -->
+    <section id="d-state">
+      <div class="measure">
+        <h2><span class="sec-idx">02</span><code>D</code> 状态到底卡在哪？看 <code>wchan</code> 分清四种位置</h2>
+        <p>
+          <code>D</code> 状态（<code>TASK_UNINTERRUPTIBLE</code>，不可中断睡眠）指的是：线程在内核态等待某个不允许被信号（包括 <code>kill -9</code>）中途打断的底层操作完成，于是主动让出 CPU 挂起。在 <code>top</code> 里它们全显示为一个字母 <code>D</code>，但顺着上面的四层链路看，实际卡住的位置截然不同：
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:28%;"><code>wchan</code> 内核函数</th>
+                <th style="width:24%;">卡在链路的哪一层</th>
+                <th style="width:48%;">精确含义与排障方向</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>blk_mq_get_tag</code></td>
+                <td>Block 层入口（还没发出）</td>
+                <td><code>hctx</code> 的 <code>request</code> Tag 槽位已被在途 IO 全占满，带着新 <code>bio</code> 的线程连队列都进不去。常见于磁盘饱和或 Page Cache 抖动。</td>
+              </tr>
+              <tr>
+                <td><code>wait_on_page_bit_killable</code> / <code>io_schedule</code></td>
+                <td>已发给驱动/硬件，等回数据</td>
+                <td><code>request</code> 已拿到并写入 SQ，线程正在等待硬件返回 MSI-X 完成中断、把数据填回内存页（同步 <code>pread</code>、缺页读盘、<code>fsync</code>）。</td>
+              </tr>
+              <tr>
+                <td><code>call_rwsem_down_read_failed</code> / <code>mutex_lock</code></td>
+                <td>文件系统 / 内存内核锁</td>
+                <td>某个线程持有着 inode 锁或页表读写信号量去做 IO 了，其他抢同一把锁的线程同步挂起。</td>
+              </tr>
+              <tr>
+                <td><code>rpc_wait_bit_killable</code> 等</td>
+                <td>网络存储（NFS / 远端块）</td>
+                <td>远端存储失联或超时（特别是 NFS hard 挂载），本地磁盘 <code>iostat</code> 往往很闲，但线程大量卡 <code>D</code>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 03 -->
+    <section id="metrics">
+      <div class="measure">
+        <h2><span class="sec-idx">03</span><code>await</code>、<code>avgqu-sz</code>、<code>%util</code> 与 <code>wa</code> 到底怎么算？</h2>
+        <p>
+          这些数字全部来自内核 <code>/proc/diskstats</code> 的累计计数器：已完成的读写次数 <code>reads</code> / <code>writes</code>、所有请求 <code>t2 - t1</code> 的耗时总和 <code>read_ms</code> / <code>write_ms</code>，以及每 1 ms 把当前在途请求数累加一次得到的加权 IO 时间 <code>weighted_io_ms</code>。
+        </p>
+
+        <div class="formula-grid">
+          <div class="formula-item">
+            <div class="formula-name">await（平均单次 IO 耗时，ms）</div>
+            <div class="formula-expr">(Δread_ms + Δwrite_ms) / (Δreads + Δwrites)</div>
+            <p class="formula-note">包含排队等待 + 硬件处理时间。新版 <code>iostat</code> 拆为 <code>r_await</code> 与 <code>w_await</code>。SSD/云盘正常通常 &lt; 1–5 ms，&gt; 20 ms 即明显变慢。</p>
+          </div>
+          <div class="formula-item">
+            <div class="formula-name">avgqu-sz / aqu-sz（平均在途队列深度）</div>
+            <div class="formula-expr">Δweighted_io_ms / ΔT ≈ IOPS × await(s)</div>
+            <p class="formula-note">实测验算：当 <code>r/s=4714</code>、<code>w/s=126</code>（总 IOPS <code>4840</code>）、<code>await=2.46 ms</code> 时，<code>4840 × 0.00246 = 11.91</code>，与 <code>iostat</code> 输出分毫不差。</p>
+          </div>
+        </div>
+
+        <h3>为什么多队列磁盘下 <code>%util</code> 会骗人？</h3>
+        <p>
+          <code>%util</code> 的计算方式极其简单：<strong>1 秒内，只要任意时刻有 ≥ 1 个 IO 请求在途，这 1 毫秒就记为“忙”</strong>。它把所有并发队列的信息全部拍平到一条时间轴上，因此根本分不清“只有 1 个请求在跑”还是“8 条队列同时压满”：
+        </p>
+      </div>
+
+      <!-- Figure 2: 8 tracks side-by-side -->
+      <div class="figure">
+        <div class="figure-bar">
+          <span class="figure-caption-top">图 2 · 8 并发多队列磁盘（Q0–Q7）：相同 1 秒窗口内两种负载的 %util 投影对比</span>
+          <span style="font-size:12px;color:var(--ink-muted);">把 8 条轨道往底部一拍 = %util；8 条轨道总面积 = avgqu-sz</span>
+        </div>
+        <div class="figure-body">
+          <svg viewBox="0 0 860 368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="多队列 8 轨道 %util 与 avgqu-sz 左右并排对比图">
+            <!-- Left: Scenario A -->
+            <rect x="8" y="10" width="414" height="346" rx="7" fill="var(--svg-panel)" stroke="var(--rule-strong)" />
+            <text x="22" y="34" font-size="12.5" font-weight="700" fill="var(--blue)">场景 A：单路串行（只用了 Q0 一条队列）</text>
+            <text x="22" y="52" font-size="12" fill="var(--ink-muted)">总面积 = 1.0 满格 ｜ 其余 7 条队列全程空闲</text>
+
+            <g id="tracksA"></g>
+
+            <text x="22" y="280" font-size="12" font-weight="700" fill="var(--ink-muted)">%util 投影</text>
+            <rect x="84" y="266" width="320" height="20" rx="4" fill="var(--blue)" opacity="0.9" />
+            <text x="244" y="280" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">任意时刻均有 ≥1 请求 → %util = 100%</text>
+
+            <line x1="84" y1="298" x2="404" y2="298" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="84" y="313" font-size="11.5" fill="var(--ink-muted)">0ms</text>
+            <text x="244" y="313" text-anchor="middle" font-size="11.5" fill="var(--ink-muted)">500ms</text>
+            <text x="404" y="313" text-anchor="end" font-size="11.5" fill="var(--ink-muted)">1000ms</text>
+            <text x="22" y="338" font-size="12" font-weight="700" fill="var(--green)">结论：%util = 100%，但 avgqu-sz 仅 1.0（并发很闲）</text>
+
+            <!-- Right: Scenario B -->
+            <rect x="438" y="10" width="414" height="346" rx="7" fill="var(--svg-panel)" stroke="var(--red)" stroke-width="1.2" />
+            <text x="452" y="34" font-size="12.5" font-weight="700" fill="var(--red)">场景 B：多队列突发（前 500ms 8 条全压满）</text>
+            <text x="452" y="52" font-size="12" fill="var(--ink-muted)">总面积 = 4.0 满格（负载是 A 的 4 倍）｜ 后 500ms 空闲</text>
+
+            <g id="tracksB"></g>
+
+            <text x="452" y="280" font-size="12" font-weight="700" fill="var(--ink-muted)">%util 投影</text>
+            <rect x="514" y="266" width="160" height="20" rx="4" fill="var(--red)" opacity="0.9" />
+            <text x="594" y="280" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">忙 500ms</text>
+            <rect x="676" y="266" width="158" height="20" rx="4" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-dasharray="3 3" />
+            <text x="755" y="280" text-anchor="middle" font-size="12" fill="var(--ink-muted)">闲 500ms → 50%</text>
+
+            <line x1="514" y1="298" x2="834" y2="298" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="514" y="313" font-size="11.5" fill="var(--ink-muted)">0ms</text>
+            <text x="674" y="313" text-anchor="middle" font-size="11.5" fill="var(--ink-muted)">500ms</text>
+            <text x="834" y="313" text-anchor="end" font-size="11.5" fill="var(--ink-muted)">1000ms</text>
+            <text x="452" y="338" font-size="12" font-weight="700" fill="var(--red)">结论：%util 仅 50%，但 avgqu-sz = 4.0（瞬时队列深达 8）</text>
+          </svg>
+        </div>
+        <div class="figure-foot">
+          因此判断多队列 SSD 或云盘是否达到瓶颈，应以 <strong><code>await</code> 是否拉长 + <code>avgqu-sz</code> 是否持续堆积 + 吞吐/IOPS 是否触顶</strong> 为准，而非孤立看 <code>%util</code>。
+        </div>
+      </div>
+
+      <div class="measure">
+        <h3>顺便分清：<code>top</code> 里的 <code>wa</code> ≠ <code>iostat</code> 里的 <code>await</code></h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:16%;">指标</th>
+                <th style="width:22%;">位置与单位</th>
+                <th style="width:18%;">统计视角</th>
+                <th style="width:44%;">核心差异</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>wa</code> (<code>%iowait</code>)</td>
+                <td><code>top</code> / <code>vmstat</code>（%）</td>
+                <td><strong>CPU 视角</strong></td>
+                <td>CPU 处于空闲且至少有 1 个进程在等 IO 的时间占比。如果 CPU 很忙（<code>us+sy=95%</code>），哪怕盘已卡死，<code>wa</code> 最多也只有 <code>5%</code>。</td>
+              </tr>
+              <tr>
+                <td><code>await</code></td>
+                <td><code>iostat -xz</code>（ms）</td>
+                <td><strong>磁盘视角</strong></td>
+                <td>单次磁盘 IO 从入队到完成的真实平均耗时，不受 CPU 忙闲干扰，直接反映磁盘快慢。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 04 -->
+    <section id="commands">
+      <div class="measure">
+        <h2><span class="sec-idx">04</span>现场排障 4 条常用命令</h2>
+
+        <div class="cmd-block">
+          <div class="cmd-head"><span>1. 看磁盘真实延迟、队列深度与读写吞吐（跳过第 1 组看实时）</span><button class="copy-btn" data-copy="iostat -xz 1">复制</button></div>
+          <pre><code>iostat -xz 1</code></pre>
+        </div>
+
+        <div class="cmd-block">
+          <div class="cmd-head"><span>2. 查所有 D 状态线程具体卡在哪个内核函数（wchan）</span><button class="copy-btn" data-copy="ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20">复制</button></div>
+          <pre><code>ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20</code></pre>
+        </div>
+
+        <div class="cmd-block">
+          <div class="cmd-head"><span>3. 查看某块盘真实的 hctx 数量、绑定 CPU 与 Tag 槽位数（将 vdb 换为实际盘名）</span><button class="copy-btn" data-copy="head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags">复制</button></div>
+          <pre><code>head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags</code></pre>
+        </div>
+
+        <div class="cmd-block">
+          <div class="cmd-head"><span>4. 按进程拆出谁在读写磁盘（含内核线程 kswapd0 / jbd2）</span><button class="copy-btn" data-copy="sudo pidstat -d -u 2 2">复制</button></div>
+          <pre><code>sudo pidstat -d -u 2 2</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <a href="/">← 返回 LFN 首页</a>
+      <a href="/2026/12/07/linux-high-load-troubleshooting/">上一篇：Linux 高负载与 Page Cache 抖动排障</a>
+      <a href="/archives/">归档</a>
+      <a href="/tags/%E8%BF%90%E7%BB%B4/">运维标签</a>
+    </footer>
+  </article>
+
+  <aside class="toc" aria-label="文章目录">
+    <div class="toc-label">目录</div>
+    <ul id="tocList">
+      <li><a href="#top" class="active">核心结论</a></li>
+      <li><a href="#layers">01 四层与 blk-mq 多队列</a></li>
+      <li><a href="#d-state">02 D 状态与四种 wchan</a></li>
+      <li><a href="#metrics">03 await、avgqu-sz 与 %util</a></li>
+      <li><a href="#commands">04 现场 4 条命令</a></li>
+    </ul>
+  </aside>
+</div>
+
+<script>
+(function() {
+  // Theme
+  const root = document.documentElement;
+  const toggleBtn = document.getElementById('themeToggle');
+  function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function applyTheme(t) {
+    root.setAttribute('data-theme', t);
+    toggleBtn.textContent = t === 'dark' ? '浅色模式' : '深色模式';
+  }
+  const urlTheme = new URLSearchParams(window.location.search).get('theme');
+  const saved = safeGet('lfn-io-theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  applyTheme(urlTheme || saved || (prefersDark ? 'dark' : 'light'));
+  toggleBtn.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    safeSet('lfn-io-theme', next);
+    applyTheme(next);
+  });
+
+  // Figure 1: 2x64 hctx <-> SQ synchronized interactive grid
+  const NS = 'http://www.w3.org/2000/svg';
+  const h0Cells = [], h1Cells = [], sq0Cells = [], sq1Cells = [];
+  let selected = { q: 0, idx: 0 };
+
+  function buildGrid(group, startX, startY, cellW, cellH, gapX, gapY, arr, qId) {
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 16; c++) {
+        const idx = r * 16 + c;
+        const rect = document.createElementNS(NS, 'rect');
+        rect.setAttribute('x', startX + c * (cellW + gapX));
+        rect.setAttribute('y', startY + r * (cellH + gapY));
+        rect.setAttribute('width', cellW);
+        rect.setAttribute('height', cellH);
+        rect.setAttribute('rx', '2');
+        rect.style.cursor = 'pointer';
+        rect.addEventListener('click', () => {
+          selected = { q: qId, idx };
+          renderSlots(Number(slider.value));
+        });
+        group.appendChild(rect);
+        arr.push(rect);
+      }
+    }
+  }
+
+  buildGrid(document.getElementById('hctx0Grid'), 34, 178, 14, 12.5, 3.6, 4, h0Cells, 0);
+  buildGrid(document.getElementById('hctx1Grid'), 354, 178, 15, 12.5, 3.6, 4, h1Cells, 1);
+  buildGrid(document.getElementById('sq0Grid'), 34, 326, 14, 12.5, 3.6, 4, sq0Cells, 0);
+  buildGrid(document.getElementById('sq1Grid'), 354, 326, 15, 12.5, 3.6, 4, sq1Cells, 1);
+
+  const slider = document.getElementById('inflight');
+  const readout = document.getElementById('inflightText');
+  const c0Text = document.getElementById('hctx0Count');
+  const c1Text = document.getElementById('hctx1Count');
+  const hctx0Box = document.getElementById('hctx0Box');
+  const hctx1Box = document.getElementById('hctx1Box');
+  const sq0Box = document.getElementById('sq0Box');
+  const sq1Box = document.getElementById('sq1Box');
+  const tagBox = document.getElementById('tagStatusBox');
+  const tagTitle = document.getElementById('tagStatusTitle');
+  const tagLine3 = document.getElementById('tagLine3');
+  const tagLine4 = document.getElementById('tagLine4');
+  const sel1 = document.getElementById('selInfo1');
+  const sel2 = document.getElementById('selInfo2');
+  const sel3 = document.getElementById('selInfo3');
+
+  function paintPair(hArr, sArr, usedCount, fillActive, qId) {
+    for (let i = 0; i < 64; i++) {
+      const used = i < usedCount;
+      const isSel = selected.q === qId && selected.idx === i;
+      const fill = used ? fillActive : 'var(--svg-cell)';
+      const stroke = isSel ? 'var(--ink)' : (used ? fillActive : 'var(--rule-strong)');
+      const sw = isSel ? '2' : '0.8';
+      [hArr[i], sArr[i]].forEach(rect => {
+        rect.setAttribute('fill', fill);
+        rect.setAttribute('stroke', stroke);
+        rect.setAttribute('stroke-width', sw);
+      });
+    }
+  }
+
+  function renderSlots(total) {
+    const n0 = Math.ceil(total / 2);
+    const n1 = Math.floor(total / 2);
+    const isFull = total >= 128;
+    const isHot = total >= 96;
+    const fillActive = isFull ? 'var(--red)' : (isHot ? 'var(--amber)' : 'var(--blue)');
+
+    paintPair(h0Cells, sq0Cells, n0, fillActive, 0);
+    paintPair(h1Cells, sq1Cells, n1, fillActive, 1);
+
+    readout.textContent = `${total} / 128`;
+    c0Text.textContent = `${n0}/64`;
+    c1Text.textContent = `${n1}/64`;
+
+    const boxStroke = isFull ? 'var(--red)' : 'var(--amber)';
+    hctx0Box.setAttribute('stroke', boxStroke);
+    hctx1Box.setAttribute('stroke', boxStroke);
+    sq0Box.setAttribute('stroke', isFull ? 'var(--red)' : 'var(--rule-strong)');
+    sq1Box.setAttribute('stroke', isFull ? 'var(--red)' : 'var(--rule-strong)');
+    tagBox.setAttribute('stroke', boxStroke);
+
+    if (isFull) {
+      tagTitle.textContent = 'blk_mq_get_tag 阻塞!';
+      tagTitle.setAttribute('fill', 'var(--red)');
+      tagLine3.textContent = '状态：128 槽位全满';
+      tagLine3.setAttribute('fill', 'var(--red)');
+      tagLine4.textContent = '新 bio 挂起进 D 状态';
+      tagLine4.setAttribute('fill', 'var(--red)');
+    } else if (isHot) {
+      tagTitle.textContent = '2×64 一一对应';
+      tagTitle.setAttribute('fill', 'var(--amber)');
+      tagLine3.textContent = '状态：高水位排队';
+      tagLine3.setAttribute('fill', 'var(--amber)');
+      tagLine4.textContent = 'await 开始明显拉长';
+      tagLine4.setAttribute('fill', 'var(--ink-muted)');
+    } else {
+      tagTitle.textContent = '2×64 一一对应';
+      tagTitle.setAttribute('fill', 'var(--amber)');
+      tagLine3.textContent = '状态：有空闲槽位';
+      tagLine3.setAttribute('fill', 'var(--green)');
+      tagLine4.textContent = '新 bio 立即拿到 Tag';
+      tagLine4.setAttribute('fill', 'var(--ink-muted)');
+    }
+
+    const selUsed = selected.q === 0 ? selected.idx < n0 : selected.idx < n1;
+    sel1.textContent = `hctx${selected.q} Tag #${selected.idx}`;
+    sel2.textContent = `↔ SQ${selected.q} cid #${selected.idx}`;
+    sel3.textContent = selUsed ? '状态：在途 request' : '状态：空闲可分配';
+  }
+
+  slider.addEventListener('input', () => renderSlots(Number(slider.value)));
+  document.getElementById('btnFull').addEventListener('click', () => {
+    slider.value = slider.value === '128' ? '24' : '128';
+    renderSlots(Number(slider.value));
+  });
+  renderSlots(24);
+
+  // Figure 2: 8 independent tracks Q0..Q7
+  const tA = document.getElementById('tracksA');
+  const tB = document.getElementById('tracksB');
+  for (let q = 0; q < 8; q++) {
+    const y = 66 + q * 24;
+    const lblA = document.createElementNS(NS, 'text');
+    lblA.setAttribute('x', '22');
+    lblA.setAttribute('y', y + 13);
+    lblA.setAttribute('font-size', '11.5');
+    lblA.setAttribute('font-family', 'monospace');
+    lblA.setAttribute('fill', q === 0 ? 'var(--blue)' : 'var(--ink-muted)');
+    lblA.textContent = `Q${q}`;
+    tA.appendChild(lblA);
+
+    const bgA = document.createElementNS(NS, 'rect');
+    bgA.setAttribute('x', '84');
+    bgA.setAttribute('y', y);
+    bgA.setAttribute('width', '320');
+    bgA.setAttribute('height', '17');
+    bgA.setAttribute('rx', '3');
+    bgA.setAttribute('fill', 'var(--svg-bg)');
+    bgA.setAttribute('stroke', 'var(--rule-strong)');
+    bgA.setAttribute('stroke-width', '0.8');
+    tA.appendChild(bgA);
+
+    if (q === 0) {
+      for (let k = 0; k < 4; k++) {
+        const r = document.createElementNS(NS, 'rect');
+        r.setAttribute('x', 86 + k * 80);
+        r.setAttribute('y', y + 2);
+        r.setAttribute('width', '76');
+        r.setAttribute('height', '13');
+        r.setAttribute('rx', '2');
+        r.setAttribute('fill', 'var(--blue)');
+        r.setAttribute('opacity', '0.9');
+        tA.appendChild(r);
+      }
+    }
+
+    const lblB = document.createElementNS(NS, 'text');
+    lblB.setAttribute('x', '452');
+    lblB.setAttribute('y', y + 13);
+    lblB.setAttribute('font-size', '11.5');
+    lblB.setAttribute('font-family', 'monospace');
+    lblB.setAttribute('fill', 'var(--red)');
+    lblB.textContent = `Q${q}`;
+    tB.appendChild(lblB);
+
+    const bgB = document.createElementNS(NS, 'rect');
+    bgB.setAttribute('x', '514');
+    bgB.setAttribute('y', y);
+    bgB.setAttribute('width', '320');
+    bgB.setAttribute('height', '17');
+    bgB.setAttribute('rx', '3');
+    bgB.setAttribute('fill', 'var(--svg-bg)');
+    bgB.setAttribute('stroke', 'var(--rule-strong)');
+    bgB.setAttribute('stroke-width', '0.8');
+    tB.appendChild(bgB);
+
+    const rB = document.createElementNS(NS, 'rect');
+    rB.setAttribute('x', '516');
+    rB.setAttribute('y', y + 2);
+    rB.setAttribute('width', '156');
+    rB.setAttribute('height', '13');
+    rB.setAttribute('rx', '2');
+    rB.setAttribute('fill', 'var(--red)');
+    rB.setAttribute('opacity', '0.88');
+    tB.appendChild(rB);
+  }
+
+  // Copy buttons
+  document.querySelectorAll('.copy-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      const txt = b.getAttribute('data-copy');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => {
+          b.textContent = '已复制';
+          setTimeout(() => { b.textContent = '复制'; }, 1400);
+        });
+      }
+    });
+  });
+
+  // Scroll-spy for TOC
+  const tocLinks = Array.from(document.querySelectorAll('#tocList a'));
+  const tocTargets = tocLinks
+    .map(a => ({ link: a, el: document.querySelector(a.getAttribute('href')) }))
+    .filter(x => x.el);
+
+  function syncToc() {
+    const offset = 110;
+    let cur = tocTargets[0];
+    for (const item of tocTargets) {
+      if (item.el.getBoundingClientRect().top <= offset) cur = item;
+    }
+    tocLinks.forEach(a => a.classList.remove('active'));
+    if (cur) cur.link.classList.add('active');
+  }
+  window.addEventListener('scroll', syncToc, { passive: true });
+  syncToc();
+})();
+</script>
+</body>
+</html>
