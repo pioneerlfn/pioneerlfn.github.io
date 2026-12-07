@@ -756,6 +756,7 @@
       <a href="#tree">排障决策树</a>
       <a href="#top-guide">从 top 进阶</a>
       <a href="#case">抖动复盘</a>
+      <a href="#case-b">抖动 vs OOM</a>
       <a href="#commands">命令速查</a>
       <a href="#actions">止血与防复发</a>
       <button class="theme-btn" id="themeToggle" type="button" aria-label="切换主题">
@@ -1189,11 +1190,17 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
         </svg>
       </div>
     </div>
+  </section>
 
-    <!-- Extended Case: Same Methodology, Different Outcome (Thrashing vs Periodic OOM) -->
-    <div class="card" id="case-b" style="margin-top:16px;scroll-margin-top:76px;">
-      <h3>延伸案例：同一套方法论，如何区分“持续抖动”与“周期性 OOM”？</h3>
-      <p style="font-size:13.5px;color:var(--text-secondary);margin:0 0 14px;">
+  <!-- SECTION 4: EXTENDED CASE (THRASHING VS PERIODIC OOM) -->
+  <section id="case-b">
+    <div class="section-head">
+      <h2><span class="sec-num">04</span>延伸案例：如何区分“持续抖动”与“周期性 OOM”？</h2>
+      <span class="section-hint">同一套五步方法论在另一台 15 GiB / 0 Swap 分析节点上的横向对照</span>
+    </div>
+
+    <div class="card">
+      <p style="font-size:14px;color:var(--text-secondary);margin:0 0 16px;">
         同样是 <strong>8C / 15 GiB / 0 Swap</strong> 且核心存储组件未设内存上限的另一台分析节点，也出现了 Load 飙升至 <strong>92.60</strong>、平时长期维持 <strong>8–14</strong> 的现象。直接套用上面五步方法论，3 分钟就分辨出它与案例 A 的不同演化形态：
       </p>
       <div class="svg-wrap">
@@ -1290,10 +1297,10 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
     </div>
   </section>
 
-  <!-- SECTION 4: COMMAND CHEATSHEET -->
+  <!-- SECTION 5: COMMAND CHEATSHEET -->
   <section id="commands">
     <div class="section-head">
-      <h2><span class="sec-num">04</span>进阶排障命令速查手册</h2>
+      <h2><span class="sec-num">05</span>进阶排障命令速查手册</h2>
       <span class="section-hint">按排障阶段筛选，支持一键复制</span>
     </div>
 
@@ -1423,10 +1430,10 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
     </div>
   </section>
 
-  <!-- SECTION 5: ACTIONS -->
+  <!-- SECTION 6: ACTIONS -->
   <section id="actions">
     <div class="section-head">
-      <h2><span class="sec-num">05</span>止血与防复发建议</h2>
+      <h2><span class="sec-num">06</span>止血与防复发建议</h2>
       <span class="section-hint">先解除 Page Cache 抖动，再补齐内存边界与容错水位</span>
     </div>
 
@@ -1463,9 +1470,9 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
     <li><a href="#tree">01 先分 R 还是 D（决策树）</a></li>
     <li><a href="#top-guide">02 只会 top 也能看懂 80%</a></li>
     <li><a href="#case">03 Load 90 五步复盘</a></li>
-    <li><a href="#case-b" class="toc-sub">延伸：抖动 vs 周期性 OOM</a></li>
-    <li><a href="#commands">04 进阶排障命令速查</a></li>
-    <li><a href="#actions">05 止血与防复发建议</a></li>
+    <li><a href="#case-b">04 延伸：抖动 vs 周期性 OOM</a></li>
+    <li><a href="#commands">05 进阶排障命令速查</a></li>
+    <li><a href="#actions">06 止血与防复发建议</a></li>
   </ul>
 </aside>
 </div>
