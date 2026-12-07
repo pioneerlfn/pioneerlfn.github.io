@@ -605,7 +605,7 @@
           </div>
         </div>
         <div class="figure-body">
-          <svg viewBox="0 0 860 486" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Linux blk-mq 全链路四层与 2x64 槽位交互图">
+          <svg viewBox="0 0 860 532" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Linux blk-mq 全链路四层与 2x64 槽位及 SQ 环形队列交互图">
             <defs>
               <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-muted)" />
@@ -638,7 +638,7 @@
             <!-- Layer 2 -->
             <rect x="8" y="72" width="668" height="184" rx="7" fill="var(--svg-panel)" stroke="var(--blue)" stroke-width="1.5" />
             <text x="20" y="90" font-size="12" font-weight="700" fill="var(--blue)">Linux Block 层（blk-mq）</text>
-            <text x="176" y="90" font-size="12" fill="var(--ink-muted)">Per-CPU 软件队列 ctx (N:1) → 硬件派发队列 hctx（点击任意格子高亮对应 SQ）</text>
+            <text x="176" y="90" font-size="12" fill="var(--ink-muted)">Per-CPU 软件队列 ctx (N:1) → 硬件派发队列 hctx（点击任意格子高亮对应 SQ 槽位）</text>
 
             <rect x="24" y="99" width="142" height="24" rx="5" fill="var(--svg-bg)" stroke="var(--blue)" stroke-width="1" />
             <text x="95" y="115" text-anchor="middle" font-size="12" fill="var(--ink)">软件队列 ctx 0</text>
@@ -669,39 +669,51 @@
 
             <!-- 1:1 Mapping -->
             <path d="M 145 246 L 145 276" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#arr-b)" />
-            <text x="137" y="265" text-anchor="end" font-size="11.5" fill="var(--blue)">1:1 cid=Tag 下发</text>
+            <text x="137" y="265" text-anchor="end" font-size="11.5" fill="var(--blue)">1:1 写 SQ[tail]</text>
             <path d="M 205 276 L 205 246" stroke="var(--green)" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#arr-g)" />
             <text x="213" y="265" font-size="11.5" fill="var(--green)">CQ 中断释放 Tag</text>
 
             <path d="M 472 246 L 472 276" stroke="var(--blue)" stroke-width="1.8" marker-end="url(#arr-b)" />
-            <text x="464" y="265" text-anchor="end" font-size="11.5" fill="var(--blue)">1:1 cid=Tag 下发</text>
+            <text x="464" y="265" text-anchor="end" font-size="11.5" fill="var(--blue)">1:1 写 SQ[tail]</text>
             <path d="M 532 276 L 532 246" stroke="var(--green)" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#arr-g)" />
             <text x="540" y="265" font-size="11.5" fill="var(--green)">CQ 中断释放 Tag</text>
 
-            <!-- Layer 3 -->
-            <rect x="8" y="276" width="668" height="128" rx="7" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.2" />
-            <text x="20" y="294" font-size="12" font-weight="700" fill="var(--ink-muted)">设备驱动层（NVMe / virtio-blk）— SQ 与 hctx 1:1 对应（每条 SQ 深度 = 64）+ 对应 CQ</text>
+            <!-- Layer 3: Ring Buffer SQ0 & SQ1 -->
+            <rect x="8" y="276" width="668" height="172" rx="7" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="20" y="294" font-size="12" font-weight="700" fill="var(--ink-muted)">设备驱动层（NVMe / virtio-blk）— SQ 为 64 槽位环形队列（Ring Buffer，head 消费 / tail 写入）+ 对应 CQ</text>
 
-            <rect id="sq0Box" x="24" y="302" width="302" height="94" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
-            <text x="34" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ0 — 64 命令槽位 (cid 0..63) + CQ0</text>
-            <g id="sq0Grid"></g>
+            <rect id="sq0Box" x="24" y="302" width="302" height="138" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="34" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ0 环形队列 (64 槽位 · cid=Tag)</text>
+            <text x="34" y="336" font-size="11" fill="var(--green)">● head=0（硬件取走）</text>
+            <text id="sq0TailLbl" x="34" y="352" font-size="11" fill="var(--blue)">● tail=12（驱动写入）</text>
+            <text x="34" y="374" font-size="11" fill="var(--ink-muted)">顺时针写入，满 64 回绕</text>
+            <text x="34" y="392" font-size="11" fill="var(--ink-muted)">完成后经 CQ0 回传 cid</text>
+            <g id="sq0Ring"></g>
+            <text x="244" y="370" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">SQ0</text>
+            <text x="244" y="385" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">Ring + CQ0</text>
 
-            <rect id="sq1Box" x="344" y="302" width="316" height="94" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
-            <text x="354" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ1 — 64 命令槽位 (cid 0..63) + CQ1</text>
-            <g id="sq1Grid"></g>
+            <rect id="sq1Box" x="344" y="302" width="316" height="138" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="354" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ1 环形队列 (64 槽位 · cid=Tag)</text>
+            <text x="354" y="336" font-size="11" fill="var(--green)">● head=0（硬件取走）</text>
+            <text id="sq1TailLbl" x="354" y="352" font-size="11" fill="var(--blue)">● tail=12（驱动写入）</text>
+            <text x="354" y="374" font-size="11" fill="var(--ink-muted)">顺时针写入，满 64 回绕</text>
+            <text x="354" y="392" font-size="11" fill="var(--ink-muted)">完成后经 CQ1 回传 cid</text>
+            <g id="sq1Ring"></g>
+            <text x="574" y="370" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">SQ1</text>
+            <text x="574" y="385" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">Ring + CQ1</text>
 
-            <path d="M 175 396 L 175 422" stroke="var(--ink-muted)" stroke-width="1.8" marker-end="url(#arr)" />
-            <text x="184" y="413" font-size="11.5" fill="var(--ink-muted)">写 Doorbell</text>
-            <path d="M 502 396 L 502 422" stroke="var(--ink-muted)" stroke-width="1.8" marker-end="url(#arr)" />
-            <text x="511" y="413" font-size="11.5" fill="var(--ink-muted)">写 Doorbell</text>
+            <path d="M 175 440 L 175 466" stroke="var(--ink-muted)" stroke-width="1.8" marker-end="url(#arr)" />
+            <text x="184" y="457" font-size="11.5" fill="var(--ink-muted)">写 tail Doorbell</text>
+            <path d="M 502 440 L 502 466" stroke="var(--ink-muted)" stroke-width="1.8" marker-end="url(#arr)" />
+            <text x="511" y="457" font-size="11.5" fill="var(--ink-muted)">写 tail Doorbell</text>
 
             <!-- Layer 4 -->
-            <rect x="8" y="422" width="668" height="54" rx="7" fill="var(--svg-panel)" stroke="var(--green)" stroke-width="1.4" />
-            <text x="20" y="440" font-size="12" font-weight="700" fill="var(--green)">硬件层（NVMe SSD 多通道 Flash Die / 云盘分布式后端）</text>
-            <text x="20" y="463" font-size="12" fill="var(--ink)">并发通道 Die 0 ｜ 并发通道 Die 1 ｜ 并发通道 Die 2 ｜ 并发通道 Die N（DMA 完成后写 CQ 触发 MSI-X）</text>
+            <rect x="8" y="466" width="668" height="54" rx="7" fill="var(--svg-panel)" stroke="var(--green)" stroke-width="1.4" />
+            <text x="20" y="484" font-size="12" font-weight="700" fill="var(--green)">硬件层（NVMe SSD 多通道 Flash Die / 云盘分布式后端）</text>
+            <text x="20" y="507" font-size="12" fill="var(--ink)">并发通道 Die 0 ｜ 并发通道 Die 1 ｜ 并发通道 Die 2 ｜ 并发通道 Die N（DMA 完成后写 CQ 触发 MSI-X）</text>
 
             <!-- Right annotations -->
-            <path d="M 686 78 L 700 78 L 700 470 L 686 470" fill="none" stroke="var(--red)" stroke-width="2" />
+            <path d="M 686 78 L 700 78 L 700 514 L 686 514" fill="none" stroke="var(--red)" stroke-width="2" />
             <rect x="708" y="78" width="144" height="74" rx="6" fill="var(--svg-panel)" stroke="var(--red)" stroke-width="1.2" />
             <text x="718" y="98" font-size="12" font-weight="700" fill="var(--red)">t1 → t2 统计区间</text>
             <text x="718" y="117" font-size="12" fill="var(--ink)">await = 平均耗时</text>
@@ -710,7 +722,7 @@
             <rect id="tagStatusBox" x="708" y="166" width="144" height="122" rx="6" fill="var(--svg-panel)" stroke="var(--amber)" stroke-width="1.2" />
             <text id="tagStatusTitle" x="718" y="186" font-size="12" font-weight="700" fill="var(--amber)">2×64 一一对应</text>
             <text x="718" y="206" font-size="12" fill="var(--ink-muted)">ctx → hctx：N:1</text>
-            <text x="718" y="224" font-size="12" fill="var(--ink-muted)">hctx ↔ SQ：1:1</text>
+            <text x="718" y="224" font-size="12" fill="var(--ink-muted)">hctx ↔ SQ 环：1:1</text>
             <text id="tagLine3" x="718" y="246" font-size="12" fill="var(--green)">状态：有空闲槽位</text>
             <text id="tagLine4" x="718" y="264" font-size="12" fill="var(--ink-muted)">新 bio 立即拿到 Tag</text>
 
@@ -945,147 +957,166 @@
       <div class="measure">
         <h2><span class="sec-idx">05</span>放到整个 Linux 内核里看：块 IO 在哪一层</h2>
         <p>
-          聊完上面这些细节，如果把 <em>Understanding the Linux Kernel</em> 讲的整套内核系统知识按运行时的层次画成一座 5 层藏经阁，这篇文章涉及的块 IO 核心正好落在 <strong>3F 通用块层（<code>blk-mq</code>）</strong>和 <strong>2F 块设备驱动（<code>SQ/CQ</code>）</strong>；而前一篇聊的内存回收、Page Cache 抖动和 <code>D</code> 状态，则住在它正上方的 <strong>4F 核心子系统大殿</strong>。点击图里任意房间可以查看对应说明：
+          把 <em>Understanding the Linux Kernel</em> 讲的整套内核系统知识按运行时的层次画成一座 5 层藏经阁，这篇文章其实只碰到了 <strong>3F 通用块层里的 <code>blk-mq</code> 队列与统计</strong>这一小块——就连 3F 自己内部，IO 调度器（<code>mq-deadline</code> / <code>kyber</code> / <code>bfq</code>）、Device Mapper（LVM / <code>dm-crypt</code> / 软 RAID）和 <code>blk-cgroup</code> 限流也都没展开。点击图里任意房间可以看它和块层的关系：
         </p>
       </div>
 
-      <!-- Interactive Figure 3: Linux Kernel Pavilion -->
+      <!-- Interactive Figure 3: Linux Kernel Pavilion (Laser-focused on blk-mq sub-room inside 3F) -->
       <div class="figure">
         <div class="figure-bar">
-          <span class="figure-caption-top">图 3 · Linux 内核藏经阁（点击房间查看职责与本文覆盖范围）</span>
-          <span style="font-size:12px;color:var(--ink-muted);">蓝框 = 本文块 IO 核心 ｜ 绿框 = 前一篇已涉及 ｜ 虚线 = 未展开</span>
+          <span class="figure-caption-top">图 3 · Linux 内核藏经阁（仅点亮 3F 通用块层中的 blk-mq 这一小块）</span>
+          <span style="font-size:12px;color:var(--ink-muted);">红框 = 本文实际展开部分 ｜ 灰框 = 其余未展开模块（可点击看关联）</span>
         </div>
         <div class="figure-body">
-          <svg id="pavilionSvg" viewBox="0 0 860 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Linux 内核藏经阁系统架构楼层图">
+          <svg id="pavilionSvg" viewBox="0 0 860 364" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Linux 内核藏经阁系统架构楼层图">
             <defs>
               <marker id="pav-arr-b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--blue)" />
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--red)" />
               </marker>
-              <marker id="pav-arr-g" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--green)" />
+              <marker id="pav-arr-m" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--ink-muted)" />
               </marker>
             </defs>
 
             <!-- Roof -->
             <path d="M 64 32 Q 110 26 165 14 L 430 4 L 695 14 Q 750 26 796 32 L 774 37 L 86 37 Z"
-                  fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.3" />
-            <text x="430" y="25" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">
+                  fill="var(--svg-cell)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="430" y="25" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">
               Understanding the Linux Kernel · 藏经阁（从用户态入口到硬件地基）
             </text>
 
             <!-- Pillars & Base -->
-            <line x1="88" y1="37" x2="88" y2="346" stroke="var(--rule-strong)" stroke-width="1.5" />
-            <line x1="772" y1="37" x2="772" y2="346" stroke="var(--rule-strong)" stroke-width="1.5" />
-            <rect x="64" y="344" width="732" height="8" rx="3" fill="var(--svg-cell)" stroke="var(--rule-strong)" stroke-width="1" />
+            <line x1="88" y1="37" x2="88" y2="354" stroke="var(--rule-strong)" stroke-width="1.4" />
+            <line x1="772" y1="37" x2="772" y2="354" stroke="var(--rule-strong)" stroke-width="1.4" />
+            <rect x="64" y="352" width="732" height="8" rx="3" fill="var(--svg-cell)" stroke="var(--rule-strong)" stroke-width="1" />
 
             <!-- 5F -->
             <text x="44" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">5F</text>
             <text x="44" y="79" text-anchor="middle" font-size="12" fill="var(--ink-muted)">入口层</text>
-            <line x1="88" y1="90" x2="772" y2="90" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+            <line x1="88" y1="90" x2="772" y2="90" stroke="var(--rule)" stroke-width="1.1" stroke-dasharray="4 3" />
 
-            <g class="pav-room" data-room="syscall">
-              <rect class="pav-bg" x="98" y="44" width="322" height="40" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
-              <text x="112" y="62" font-size="12.5" font-weight="600" fill="var(--ink)">系统调用门廊 · Syscall</text>
-              <text x="112" y="78" font-size="12" fill="var(--ink-muted)">read / pread / write / mmap / brk</text>
+            <g class="pav-room" data-room="syscall" opacity="0.7">
+              <rect class="pav-bg" x="98" y="44" width="322" height="40" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+              <text x="112" y="62" font-size="12" font-weight="600" fill="var(--ink-muted)">系统调用门廊 · Syscall</text>
+              <text x="112" y="78" font-size="11.5" fill="var(--ink-muted)">read / pread / write / mmap / brk</text>
             </g>
-            <g class="pav-room" data-room="obs">
-              <rect class="pav-bg" x="430" y="44" width="332" height="40" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
-              <text x="444" y="62" font-size="12.5" font-weight="600" fill="var(--ink)">观测窗口 · /proc &amp; /sys</text>
-              <text x="444" y="78" font-size="12" fill="var(--ink-muted)">top / vmstat / iostat / diskstats &amp; zoneinfo</text>
+            <g class="pav-room" data-room="obs" opacity="0.7">
+              <rect class="pav-bg" x="430" y="44" width="332" height="40" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+              <text x="444" y="62" font-size="12" font-weight="600" fill="var(--ink-muted)">观测窗口 · /proc &amp; /sys</text>
+              <text x="444" y="78" font-size="11.5" fill="var(--ink-muted)">top / vmstat / iostat / /proc/diskstats</text>
             </g>
 
             <!-- 4F -->
             <text x="44" y="122" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">4F</text>
             <text x="44" y="137" text-anchor="middle" font-size="12" fill="var(--ink-muted)">主殿层</text>
-            <line x1="88" y1="164" x2="772" y2="164" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+            <line x1="88" y1="164" x2="772" y2="164" stroke="var(--rule)" stroke-width="1.1" stroke-dasharray="4 3" />
 
-            <g class="pav-room" data-room="proc">
-              <rect class="pav-bg" x="98" y="98" width="160" height="58" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
-              <text x="110" y="117" font-size="12.5" font-weight="600" fill="var(--ink)">进程与调度殿</text>
-              <text x="110" y="134" font-size="12" fill="var(--ink-muted)">CFS · Load · wchan</text>
-              <text x="110" y="149" font-size="12" fill="var(--green)">● D 状态阻塞</text>
+            <g class="pav-room" data-room="proc" opacity="0.7">
+              <rect class="pav-bg" x="98" y="98" width="160" height="58" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+              <text x="110" y="120" font-size="12" font-weight="600" fill="var(--ink-muted)">进程与调度殿</text>
+              <text x="110" y="139" font-size="11.5" fill="var(--ink-muted)">CFS · D 状态 / wchan</text>
             </g>
-            <g class="pav-room" data-room="vfs">
-              <rect class="pav-bg" x="266" y="98" width="166" height="58" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
-              <text x="278" y="117" font-size="12.5" font-weight="600" fill="var(--ink)">VFS 与页缓存殿</text>
-              <text x="278" y="134" font-size="12" fill="var(--ink-muted)">inode · ext4 / xfs</text>
-              <text x="278" y="149" font-size="12" fill="var(--green)">● Page Cache 抖动</text>
+            <g class="pav-room" data-room="vfs" opacity="0.7">
+              <rect class="pav-bg" x="266" y="98" width="166" height="58" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+              <text x="278" y="120" font-size="12" font-weight="600" fill="var(--ink-muted)">VFS 与页缓存殿</text>
+              <text x="278" y="139" font-size="11.5" fill="var(--ink-muted)">inode · Page Cache</text>
             </g>
-            <g class="pav-room" data-room="mm">
-              <rect class="pav-bg" x="440" y="98" width="174" height="58" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.4" />
-              <text x="452" y="117" font-size="12.5" font-weight="600" fill="var(--ink)">内存管理与回收殿</text>
-              <text x="452" y="134" font-size="12" fill="var(--ink-muted)">Anon · Slab · 水位线</text>
-              <text x="452" y="149" font-size="12" fill="var(--green)">● kswapd0 / OOM</text>
+            <g class="pav-room" data-room="mm" opacity="0.7">
+              <rect class="pav-bg" x="440" y="98" width="174" height="58" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+              <text x="452" y="120" font-size="12" font-weight="600" fill="var(--ink-muted)">内存管理与回收殿</text>
+              <text x="452" y="139" font-size="11.5" fill="var(--ink-muted)">Anon · Slab · kswapd0</text>
             </g>
-            <g class="pav-room" data-room="net">
-              <rect class="pav-bg" x="622" y="98" width="140" height="58" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.1" stroke-dasharray="3 2" />
-              <text x="634" y="117" font-size="12.5" font-weight="600" fill="var(--ink-muted)">网络与 IPC 殿</text>
-              <text x="634" y="134" font-size="12" fill="var(--ink-muted)">TCP/IP · Socket</text>
-              <text x="634" y="149" font-size="12" fill="var(--ink-muted)">○ 未展开</text>
+            <g class="pav-room" data-room="net" opacity="0.6">
+              <rect class="pav-bg" x="622" y="98" width="140" height="58" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 2" />
+              <text x="634" y="120" font-size="12" font-weight="600" fill="var(--ink-muted)">网络与 IPC 殿</text>
+              <text x="634" y="139" font-size="11.5" fill="var(--ink-muted)">TCP/IP · Socket</text>
             </g>
 
-            <!-- 3F -->
-            <text x="44" y="196" text-anchor="middle" font-size="12" font-weight="700" fill="var(--blue)">3F ★</text>
-            <text x="44" y="211" text-anchor="middle" font-size="12" fill="var(--blue)">块 IO 层</text>
-            <line x1="88" y1="232" x2="772" y2="232" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+            <!-- 3F: Block Layer split into 4 real sub-rooms; ONLY blk-mq is lit -->
+            <text x="44" y="199" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--red)">3F</text>
+            <text x="44" y="215" text-anchor="middle" font-size="12" fill="var(--ink-muted)">块层等</text>
+            <line x1="88" y1="240" x2="772" y2="240" stroke="var(--rule)" stroke-width="1.1" stroke-dasharray="4 3" />
 
+            <!-- Outer subtle grouping box for Generic Block Layer -->
+            <rect x="96" y="170" width="542" height="62" rx="8" fill="none" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 2" />
+            <text x="630" y="182" text-anchor="end" font-size="10.5" fill="var(--ink-muted)">通用块层（Generic Block Layer）— 仅左侧 blk-mq 为本文展开</text>
+
+            <!-- ONLY LIT SUB-ROOM: blk-mq -->
             <g class="pav-room is-selected" data-room="blkmq">
-              <rect class="pav-bg" x="98" y="172" width="492" height="52" rx="7" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="2.2" />
-              <text x="112" y="192" font-size="13" font-weight="700" fill="var(--ink)">★ 通用块层 · Generic Block Layer（blk-mq 多队列核心）</text>
-              <text x="112" y="212" font-size="12" fill="var(--ink-2)">bio → ctx → hctx [Tag 槽位 / request] · blk_mq_get_tag · await / avgqu-sz / %util</text>
+              <rect x="99" y="185" width="196" height="44" rx="7" fill="var(--red-soft)" stroke="none" />
+              <rect class="pav-bg" x="102" y="187" width="190" height="40" rx="6" fill="var(--red)" stroke="var(--red)" stroke-width="2" />
+              <text x="112" y="204" font-size="12" font-weight="700" fill="#ffffff">★ blk-mq 队列与统计</text>
+              <text x="112" y="220" font-size="11" fill="rgba(255,255,255,0.92)">bio / ctx / hctx / diskstats</text>
             </g>
-            <g class="pav-room" data-room="other-subsys">
-              <rect class="pav-bg" x="598" y="172" width="164" height="52" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.1" stroke-dasharray="3 2" />
-              <text x="610" y="192" font-size="12.5" font-weight="600" fill="var(--ink-muted)">字符 / 网卡子系统</text>
-              <text x="610" y="211" font-size="12" fill="var(--ink-muted)">TTY · NAPI / qdisc ○</text>
+
+            <!-- Unlit Block Layer sibling rooms -->
+            <g class="pav-room" data-room="iosched" opacity="0.68">
+              <rect class="pav-bg" x="298" y="187" width="110" height="40" rx="5" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 2" />
+              <text x="307" y="204" font-size="11.5" font-weight="600" fill="var(--ink-muted)">IO 调度器</text>
+              <text x="307" y="220" font-size="10.5" fill="var(--ink-muted)">deadline / kyber</text>
+            </g>
+            <g class="pav-room" data-room="dm" opacity="0.68">
+              <rect class="pav-bg" x="414" y="187" width="110" height="40" rx="5" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 2" />
+              <text x="423" y="204" font-size="11.5" font-weight="600" fill="var(--ink-muted)">DM / 软 RAID</text>
+              <text x="423" y="220" font-size="10.5" fill="var(--ink-muted)">LVM / dm-crypt</text>
+            </g>
+            <g class="pav-room" data-room="blkcgroup" opacity="0.68">
+              <rect class="pav-bg" x="530" y="187" width="102" height="40" rx="5" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 2" />
+              <text x="539" y="204" font-size="11.5" font-weight="600" fill="var(--ink-muted)">限流 / QoS</text>
+              <text x="539" y="220" font-size="10.5" fill="var(--ink-muted)">blk-cgroup / wbt</text>
+            </g>
+
+            <!-- Non-block 3F sibling -->
+            <g class="pav-room" data-room="other-subsys" opacity="0.6">
+              <rect class="pav-bg" x="646" y="172" width="116" height="58" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 2" />
+              <text x="656" y="196" font-size="11.5" font-weight="600" fill="var(--ink-muted)">字符 / 网卡</text>
+              <text x="656" y="215" font-size="10.5" fill="var(--ink-muted)">TTY · NAPI / qdisc</text>
             </g>
 
             <!-- 2F -->
-            <text x="44" y="261" text-anchor="middle" font-size="12" font-weight="700" fill="var(--blue)">2F ★</text>
-            <text x="44" y="276" text-anchor="middle" font-size="12" fill="var(--ink-muted)">驱动层</text>
-            <line x1="88" y1="294" x2="772" y2="294" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+            <text x="44" y="269" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">2F</text>
+            <text x="44" y="284" text-anchor="middle" font-size="12" fill="var(--ink-muted)">驱动层</text>
+            <line x1="88" y1="302" x2="772" y2="302" stroke="var(--rule)" stroke-width="1.1" stroke-dasharray="4 3" />
 
-            <g class="pav-room" data-room="blkdrv">
-              <rect class="pav-bg" x="98" y="240" width="430" height="46" rx="6" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.4" />
-              <text x="112" y="259" font-size="12.5" font-weight="600" fill="var(--ink)">★ 块设备驱动 · nvme / virtio-blk</text>
-              <text x="112" y="276" font-size="12" fill="var(--ink-2)">SQ/CQ 环形队列 (cid ↔ Tag) · Doorbell · MSI-X 硬中断回调</text>
+            <g class="pav-room" data-room="blkdrv" opacity="0.76">
+              <rect class="pav-bg" x="98" y="248" width="430" height="46" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.1" />
+              <text x="112" y="267" font-size="12" font-weight="600" fill="var(--ink-2)">块设备驱动 · nvme / virtio-blk（仅触及 SQ/CQ 交界）</text>
+              <text x="112" y="284" font-size="11.5" fill="var(--ink-muted)">SQ/CQ 环形队列 (cid ↔ Tag) · Doorbell · MSI-X 中断</text>
             </g>
-            <g class="pav-room" data-room="irq">
-              <rect class="pav-bg" x="536" y="240" width="226" height="46" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.1" stroke-dasharray="3 2" />
-              <text x="548" y="259" font-size="12.5" font-weight="600" fill="var(--ink-muted)">中断下半部与总线驱动</text>
-              <text x="548" y="276" font-size="12" fill="var(--ink-muted)">Softirq · Workqueue · PCIe ○</text>
+            <g class="pav-room" data-room="irq" opacity="0.6">
+              <rect class="pav-bg" x="536" y="248" width="226" height="46" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 2" />
+              <text x="548" y="267" font-size="12" font-weight="600" fill="var(--ink-muted)">中断下半部与总线驱动</text>
+              <text x="548" y="284" font-size="11.5" fill="var(--ink-muted)">Softirq · Workqueue · PCIe</text>
             </g>
 
             <!-- 1F -->
-            <text x="44" y="317" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">1F</text>
-            <text x="44" y="332" text-anchor="middle" font-size="12" fill="var(--ink-muted)">地基层</text>
+            <text x="44" y="325" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">1F</text>
+            <text x="44" y="340" text-anchor="middle" font-size="12" fill="var(--ink-muted)">地基层</text>
 
-            <g class="pav-room" data-room="hw">
-              <rect class="pav-bg" x="98" y="302" width="664" height="36" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" stroke-width="1.2" />
-              <text x="112" y="324" font-size="12" fill="var(--ink)">
+            <g class="pav-room" data-room="hw" opacity="0.7">
+              <rect class="pav-bg" x="98" y="310" width="664" height="36" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+              <text x="112" y="332" font-size="12" fill="var(--ink-muted)">
                 硬件地基：多核 CPU / MMU · 物理内存 (NUMA) · 中断控制器 (APIC) · NVMe SSD 多通道 Flash Die / 云盘后端 · DMA
               </text>
             </g>
 
-            <!-- Vertical Path -->
-            <line x1="349" y1="156" x2="349" y2="170" stroke="var(--blue)" stroke-width="2" marker-end="url(#pav-arr-b)" />
-            <line x1="313" y1="224" x2="313" y2="238" stroke="var(--blue)" stroke-width="2" marker-end="url(#pav-arr-b)" />
-            <line x1="313" y1="286" x2="313" y2="300" stroke="var(--blue)" stroke-width="2" marker-end="url(#pav-arr-b)" />
-            <path d="M 178 172 L 178 158" stroke="var(--green)" stroke-width="1.8" stroke-dasharray="3 2" marker-end="url(#pav-arr-g)" />
+            <!-- Vertical path arrows connecting strictly to the blk-mq sub-room -->
+            <path d="M 300 156 L 235 185" stroke="var(--red)" stroke-width="1.6" marker-end="url(#pav-arr-b)" />
+            <line x1="197" y1="227" x2="197" y2="246" stroke="var(--red)" stroke-width="1.6" marker-end="url(#pav-arr-b)" />
+            <line x1="197" y1="294" x2="197" y2="308" stroke="var(--ink-muted)" stroke-width="1.3" stroke-dasharray="3 2" marker-end="url(#pav-arr-m)" />
+            <path d="M 150 185 L 150 158" stroke="var(--ink-muted)" stroke-width="1.3" stroke-dasharray="3 2" marker-end="url(#pav-arr-m)" />
 
             <!-- Right Locator -->
-            <path d="M 786 174 L 796 174 L 796 284 L 786 284" fill="none" stroke="var(--blue)" stroke-width="1.8" />
-            <text x="803" y="220" font-size="12" font-weight="700" fill="var(--blue)">本文</text>
-            <text x="803" y="236" font-size="12" font-weight="700" fill="var(--blue)">块 IO</text>
-            <text x="803" y="252" font-size="12" font-weight="700" fill="var(--blue)">所在层</text>
+            <text x="790" y="200" font-size="11.5" font-weight="700" fill="var(--red)">仅 3F</text>
+            <text x="790" y="216" font-size="11.5" font-weight="700" fill="var(--red)">blk-mq</text>
           </svg>
         </div>
         <div class="pav-detail">
           <div class="pav-detail-head">
-            <span id="pavBadge" class="pav-badge" style="background:var(--blue-soft);color:var(--blue);">3F · 本文核心</span>
-            <strong id="pavTitle">通用块层 · Generic Block Layer（blk-mq 多队列核心）</strong>
+            <span id="pavBadge" class="pav-badge" style="background:var(--red-soft);color:var(--red);">3F · 本文实际展开</span>
+            <strong id="pavTitle">通用块层 · blk-mq 队列与统计（3F 中的一小块）</strong>
           </div>
-          <div id="pavDesc">上承 VFS/Page Cache 发下来的 bio，下接设备驱动的 SQ/CQ。本文讨论的 4-CPU ctx → 2×64 hctx Tag 槽位、blk_mq_get_tag 拿不到槽位挂起进 D 状态，以及 iostat 的 await / avgqu-sz / %util 都位于这一层。（注：ULK 第 3 版对应 Linux 2.6 单队列时代，现代内核已将这一层重构为 blk-mq。）</div>
+          <div id="pavDesc">本文真正深挖的是 3F 通用块层里 blk-mq 的队列结构（bio → ctx → hctx 2×64 Tag 槽位）、blk_mq_get_tag 拿不到槽位挂起进 D 状态，以及 /proc/diskstats 的 await / avgqu-sz / %util 统计口径。同层的 IO 调度器、Device Mapper 和 blk-cgroup 限流本文均未展开。</div>
         </div>
       </div>
     </section>
@@ -1178,8 +1209,51 @@
 
   buildGrid(document.getElementById('hctx0Grid'), 34, 178, 14, 12.5, 3.6, 4, h0Cells, 0);
   buildGrid(document.getElementById('hctx1Grid'), 354, 178, 15, 12.5, 3.6, 4, h1Cells, 1);
-  buildGrid(document.getElementById('sq0Grid'), 34, 326, 14, 12.5, 3.6, 4, sq0Cells, 0);
-  buildGrid(document.getElementById('sq1Grid'), 354, 326, 15, 12.5, 3.6, 4, sq1Cells, 1);
+
+  // Build 64-slot Ring Buffer for SQ0 & SQ1
+  function buildRing(group, cx, cy, rIn, rOut, arr, qId) {
+    const step = (Math.PI * 2) / 64;
+    const pad = 0.016;
+    for (let i = 0; i < 64; i++) {
+      const a0 = -Math.PI / 2 + i * step + pad;
+      const a1 = -Math.PI / 2 + (i + 1) * step - pad;
+      const x1 = cx + rOut * Math.cos(a0), y1 = cy + rOut * Math.sin(a0);
+      const x2 = cx + rOut * Math.cos(a1), y2 = cy + rOut * Math.sin(a1);
+      const x3 = cx + rIn * Math.cos(a1),  y3 = cy + rIn * Math.sin(a1);
+      const x4 = cx + rIn * Math.cos(a0),  y4 = cy + rIn * Math.sin(a0);
+      const d = `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${rOut} ${rOut} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L ${x3.toFixed(2)} ${y3.toFixed(2)} A ${rIn} ${rIn} 0 0 0 ${x4.toFixed(2)} ${y4.toFixed(2)} Z`;
+      const seg = document.createElementNS(NS, 'path');
+      seg.setAttribute('d', d);
+      seg.style.cursor = 'pointer';
+      seg.addEventListener('click', () => {
+        selected = { q: qId, idx: i };
+        renderSlots(Number(slider.value));
+      });
+      group.appendChild(seg);
+      arr.push(seg);
+    }
+    // Head marker at 12 o'clock (slot 0)
+    const headDot = document.createElementNS(NS, 'circle');
+    headDot.setAttribute('cx', cx);
+    headDot.setAttribute('cy', cy - rOut - 6);
+    headDot.setAttribute('r', '3.5');
+    headDot.setAttribute('fill', 'var(--green)');
+    group.appendChild(headDot);
+
+    // Dynamic Tail marker
+    const tailDot = document.createElementNS(NS, 'circle');
+    tailDot.setAttribute('r', '3.8');
+    tailDot.setAttribute('fill', 'var(--blue)');
+    tailDot.setAttribute('stroke', 'var(--svg-bg)');
+    tailDot.setAttribute('stroke-width', '1.2');
+    group.appendChild(tailDot);
+    return { tailDot, cx, cy, rMark: rOut + 6 };
+  }
+
+  const sq0Meta = buildRing(document.getElementById('sq0Ring'), 244, 374, 34, 52, sq0Cells, 0);
+  const sq1Meta = buildRing(document.getElementById('sq1Ring'), 574, 374, 34, 52, sq1Cells, 1);
+  const sq0TailLbl = document.getElementById('sq0TailLbl');
+  const sq1TailLbl = document.getElementById('sq1TailLbl');
 
   const slider = document.getElementById('inflight');
   const readout = document.getElementById('inflightText');
@@ -1221,6 +1295,17 @@
 
     paintPair(h0Cells, sq0Cells, n0, fillActive, 0);
     paintPair(h1Cells, sq1Cells, n1, fillActive, 1);
+
+    function placeTail(meta, count, lbl) {
+      const ang = -Math.PI / 2 + ((count % 64) / 64) * Math.PI * 2;
+      meta.tailDot.setAttribute('cx', (meta.cx + meta.rMark * Math.cos(ang)).toFixed(2));
+      meta.tailDot.setAttribute('cy', (meta.cy + meta.rMark * Math.sin(ang)).toFixed(2));
+      meta.tailDot.setAttribute('fill', count >= 64 ? 'var(--red)' : 'var(--blue)');
+      lbl.textContent = count >= 64 ? '● tail=64（环形队列已满）' : `● tail=${count}（驱动写入）`;
+      lbl.setAttribute('fill', count >= 64 ? 'var(--red)' : 'var(--blue)');
+    }
+    placeTail(sq0Meta, n0, sq0TailLbl);
+    placeTail(sq1Meta, n1, sq1TailLbl);
 
     readout.textContent = `${total} / 128`;
     c0Text.textContent = `${n0}/64`;
@@ -1341,17 +1426,20 @@
 
   // Figure 3: Linux Kernel Pavilion room click handler
   const PAV_ROOMS = {
-    syscall: { badge: '5F · 入口层', tone: 'green', title: '系统调用门廊（Syscall）', desc: '用户态进程进入内核的统一入口。read/pread/write 触发文件读写，mmap 触发缺页异常，所有 IO 与内存阻塞都从这里往下传导。' },
-    obs: { badge: '5F · 入口层', tone: 'green', title: '观测窗口（/proc & /sys）', desc: '/proc/diskstats 产出 iostat 的 await、avgqu-sz 和 %util，/proc/meminfo 与 /proc/zoneinfo 暴露 Page Cache、AnonPages、Slab 与内存水位线。' },
-    proc: { badge: '4F · 已涉及', tone: 'green', title: '进程与调度殿（Process & Scheduler）', desc: '管理 task_struct、CFS 调度与进程状态。Load 飙高背后往往是大量线程卡在 D 状态（TASK_UNINTERRUPTIBLE），需要看 wchan 定位阻塞点。' },
-    vfs: { badge: '4F · 已涉及', tone: 'green', title: 'VFS 与页缓存殿（VFS & Page Cache）', desc: '统一文件系统的抽象层，Page Cache 位于块设备之前。前一篇遇到的就是 0 Swap 下 Page Cache 被挤压导致的反复读盘抖动。' },
-    mm: { badge: '4F · 前一篇核心', tone: 'green', title: '内存管理与回收殿（Memory Management & Reclaim）', desc: 'AnonPages 与文件页的竞争、Slab（SReclaimable/SUnreclaim）、Zone min/low/high 水位线、kswapd0 后台回收、Direct Reclaim 与 OOM Killer。' },
-    net: { badge: '4F · 未展开', tone: 'muted', title: '网络协议栈与 IPC 殿（Networking & IPC）', desc: '与存储 IO 平行的一套子系统：sk_buff、TCP 拥塞控制、epoll 事件驱动、Socket 缓冲区以及 Pipe/Futex/共享内存。' },
-    blkmq: { badge: '3F · 本文核心', tone: 'blue', title: '通用块层 · Generic Block Layer（blk-mq 多队列核心）', desc: '上承 VFS/Page Cache 发下来的 bio，下接设备驱动的 SQ/CQ。本文讨论的 4-CPU ctx → 2×64 hctx Tag 槽位、blk_mq_get_tag 拿不到槽位挂起进 D 状态，以及 iostat 的 await / avgqu-sz / %util 都位于这一层。（注：ULK 第 3 版对应 Linux 2.6 单队列时代，现代内核已将这一层重构为 blk-mq。）' },
-    'other-subsys': { badge: '3F · 未展开', tone: 'muted', title: '字符设备与网卡排队子系统（TTY / NAPI / qdisc）', desc: '与通用块层处在同一层级的兄弟模块：字符设备（终端/串口/随机数）和网络流控排队层（qdisc、NAPI 收包）。' },
-    blkdrv: { badge: '2F · 本文涉及', tone: 'blue', title: '块设备驱动层（nvme / virtio-blk）', desc: '把 3F 的 request 写入硬件环形队列（SQ）并敲 Doorbell 通知设备；硬件完成后通过 CQ + MSI-X 中断把 cid/Tag 归还给 3F 并唤醒 D 状态线程。' },
-    irq: { badge: '2F · 未展开', tone: 'muted', title: '中断下半部与总线驱动（Softirq / Workqueue / PCIe）', desc: '硬中断之后延后执行的机制（Softirq、Workqueue），以及 PCIe 设备枚举与 DMA 映射管理。' },
-    hw: { badge: '1F · 硬件地基', tone: 'muted', title: '硬件与架构地基层（CPU / NUMA / NVMe / DMA）', desc: '多核 CPU 与 MMU、NUMA 内存节点、APIC 中断控制器，以及 NVMe SSD 多通道 Flash Die / 云盘分布式后端——这也是多队列下 %util 失真的物理根源。' }
+    syscall: { badge: '5F · 未展开', tone: 'muted', title: '系统调用门廊（Syscall）', desc: '用户态进程进入内核的入口（read/pread/write/mmap）。本文未展开系统调用机制，仅从它往下落到块层开始讨论。' },
+    obs: { badge: '5F · 未展开', tone: 'muted', title: '观测窗口（/proc & /sys）', desc: '本文用到的 /proc/diskstats 与 /sys/block/<dev>/mq/* 就是块层通过这扇窗口对外暴露出来的计数器。' },
+    proc: { badge: '4F · 未展开', tone: 'muted', title: '进程与调度殿（Process & Scheduler）', desc: '本文只在 3F blk_mq_get_tag 拿不到槽位时提到了线程切入 D 状态（TASK_UNINTERRUPTIBLE），调度器本身未展开。' },
+    vfs: { badge: '4F · 未展开', tone: 'muted', title: 'VFS 与页缓存殿（VFS & Page Cache）', desc: '位于通用块层正上方：当 Page Cache 未命中或刷脏页时，VFS 会构造 bio 往下交给 3F 的 blk-mq。' },
+    mm: { badge: '4F · 未展开', tone: 'muted', title: '内存管理与回收殿（Memory Management & Reclaim）', desc: '前一篇高负载排障涉及了 Page Cache 抖动与内存回收，但内存子系统内部机制本文未展开。' },
+    net: { badge: '4F · 未展开', tone: 'muted', title: '网络协议栈与 IPC 殿（Networking & IPC）', desc: '与存储 IO 平行的另一套庞大子系统（sk_buff、TCP/IP、epoll、IPC），本文未涉及。' },
+    blkmq: { badge: '3F · 本文实际展开', tone: 'red', title: '通用块层 · blk-mq 队列与统计（3F 中的一小块）', desc: '本文真正深挖的是 3F 通用块层里 blk-mq 的队列结构（bio → ctx → hctx 2×64 Tag 槽位）、blk_mq_get_tag 拿不到槽位挂起进 D 状态，以及 /proc/diskstats 的 await / avgqu-sz / %util 统计口径。同层的 IO 调度器、Device Mapper 和 blk-cgroup 限流本文均未展开。' },
+    iosched: { badge: '3F · 未展开', tone: 'muted', title: '通用块层 · IO 调度器（mq-deadline / kyber / bfq / none）', desc: '在 blk-mq 内部负责请求排序、防饥饿与延迟控制（NVMe 常见直接设为 none 绕过调度）。本文未展开。' },
+    dm: { badge: '3F · 未展开', tone: 'muted', title: '通用块层 · Device Mapper 与软 RAID（LVM / dm-crypt / md）', desc: '在块层之上叠虚拟块设备，实现逻辑卷、快照、全盘加密、多路径（multipath）与软 RAID。本文未展开。' },
+    blkcgroup: { badge: '3F · 未展开', tone: 'muted', title: '通用块层 · blk-cgroup 与写回节流（io.max / blk-wbt）', desc: '按 cgroup 限制容器的磁盘 IOPS/带宽（io.max）以及限制后台脏页写回抢占前景读延迟（blk-wbt）。本文未展开。' },
+    'other-subsys': { badge: '3F · 未展开', tone: 'muted', title: '字符设备与网卡排队子系统（TTY / NAPI / qdisc）', desc: '与通用块层处在同一层级的兄弟模块，本文未涉及。' },
+    blkdrv: { badge: '2F · 仅触及交界', tone: 'muted', title: '块设备驱动层（nvme / virtio-blk）', desc: '本文只讨论了它和 3F 的交界处：驱动把 request 写入 64 槽位 SQ 环形队列并敲 Doorbell，硬件完成后经 CQ + MSI-X 中断把 cid/Tag 还回 3F。' },
+    irq: { badge: '2F · 未展开', tone: 'muted', title: '中断下半部与总线驱动（Softirq / Workqueue / PCIe）', desc: '硬中断之后延后执行的机制以及 PCIe 总线管理，本文未展开。' },
+    hw: { badge: '1F · 硬件地基', tone: 'muted', title: '硬件与架构地基层（CPU / NUMA / NVMe / DMA）', desc: '多核 CPU、物理内存与 NVMe SSD 多通道 Flash Die——多队列下 %util 失真的物理根源在这里。' }
   };
   const pavRooms = document.querySelectorAll('.pav-room');
   const pavBadge = document.getElementById('pavBadge');
@@ -1365,12 +1453,9 @@
       pavBadge.textContent = info.badge;
       pavTitle.textContent = info.title;
       pavDesc.textContent = info.desc;
-      if (info.tone === 'blue') {
-        pavBadge.style.background = 'var(--blue-soft)';
-        pavBadge.style.color = 'var(--blue)';
-      } else if (info.tone === 'green') {
-        pavBadge.style.background = 'var(--green-soft)';
-        pavBadge.style.color = 'var(--green)';
+      if (info.tone === 'red') {
+        pavBadge.style.background = 'var(--red-soft)';
+        pavBadge.style.color = 'var(--red)';
       } else {
         pavBadge.style.background = 'var(--svg-cell)';
         pavBadge.style.color = 'var(--ink-muted)';
