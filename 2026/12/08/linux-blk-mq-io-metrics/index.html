@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="description" content="从一次高负载排障留下的几个具体疑问出发，顺着 Linux blk-mq 多队列、bio 与 request 槽位、NVMe/virtio-blk 驱动队列一直讲到 await、avgqu-sz、%util、wa 与 D 状态 wchan。" />
-<title>从一次高负载排障聊开：Linux 块 IO、blk-mq 多队列与 %util | LFN</title>
+<title>Linux 块 IO 笔记：blk-mq 多队列、D 状态与 %util | LFN</title>
 <link rel="icon" href="/favicon.ico" />
 <style>
   :root {
@@ -236,6 +236,15 @@
   ul, ol { margin: 0 0 16px; padding-left: 20px; color: var(--ink-2); }
   li { margin-bottom: 6px; }
   strong { color: var(--ink); }
+  .measure a {
+    color: var(--blue);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--blue) 42%, transparent);
+  }
+  .measure a:hover {
+    text-decoration-color: var(--blue);
+  }
 
   code {
     font-family: var(--mono);
@@ -405,6 +414,32 @@
     cursor: pointer;
   }
   .copy-btn:hover { background: rgba(255,255,255,0.1); }
+  .pav-room { cursor: pointer; }
+  .pav-room:hover .pav-bg { filter: brightness(0.97); }
+  [data-theme="dark"] .pav-room:hover .pav-bg { filter: brightness(1.1); }
+  .pav-room.is-selected .pav-bg { stroke-width: 2.3; }
+  .pav-detail {
+    padding: 11px 16px;
+    border-top: 1px solid var(--rule);
+    background: var(--paper-subtle);
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--ink-2);
+  }
+  .pav-detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .pav-badge {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
   .cmd-block pre {
     margin: 0;
     padding: 12px 14px;
@@ -515,52 +550,44 @@
   <article id="top">
     <div class="measure">
       <div class="kicker">2026-12-08 · Linux Kernel &amp; Storage I/O</div>
-      <h1>从一次高负载排障聊开：Linux 块 IO、<code>blk-mq</code> 多队列与 <code>%util</code></h1>
+      <h1>Linux 块 IO 笔记：<code>blk-mq</code> 多队列、<code>D</code> 状态与 <code>%util</code></h1>
       <p class="deck">
-        前一篇排查完那台 Load 飙到 90 的机器之后，案子虽然结了，但当时顺手截下来的一组磁盘指标，越看越觉得有意思。
+        前两天排查完<a href="/2026/12/07/linux-high-load-troubleshooting/">那台 8 核 Load 飙到 90 的机器</a>，其实还留了几个问题没展开，顺着那组磁盘数据往下翻了翻内核块层的实现，记录一下。
       </p>
 
       <p>
-        如果你看过上一篇复盘，可能还有印象：那台 8 核机器因为没有开 Swap，内存吃紧后触发了反复的 Page Cache 抖动，大量线程卡在 <code>D</code> 状态（<code>wchan</code> 显示停在 <code>blk_mq_get_tag</code>）。但当时我们顺手敲了一次 <code>iostat -xz 1</code>，看到的数据盘读数却有点反直觉——读 IOPS 已经到了 <code>4,714 r/s</code>，平均队列深度 <code>avgqu-sz</code> 有 <code>11.91</code>，单次耗时 <code>await</code> 是 <code>2.46 ms</code>，可 <strong><code>%util</code> 却只有 <code>57.2%</code></strong>。
+        当时那台机器因为 0 Swap 下的 Page Cache 抖动，大量线程卡在 <code>D</code> 状态，看 <code>wchan</code> 停在 <code>blk_mq_get_tag</code>。可同一时刻敲 <code>iostat -xz 1</code>，数据盘的读数看着有点怪：读 IOPS 已经到了 <code>4,714 r/s</code>，<code>avgqu-sz</code> 是 <code>11.91</code>，<code>await</code> 是 <code>2.46 ms</code>，但 <strong><code>%util</code> 却只有 <code>57.2%</code></strong>。
       </p>
       <p>
-        按以往的直觉，盘都把线程卡成 <code>D</code> 状态了，<code>%util</code> 怎么也该接近 100% 才对，怎么才刚过一半？顺着这个疑惑往下问，一连串问题就自然而然地冒了出来：
+        盘都把线程卡进 <code>D</code> 状态了，<code>%util</code> 怎么才刚过一半？顺着这组数字往下追，连带把几个平时一直模模糊糊的问题一起理了一遍：
       </p>
       <ol>
-        <li><code>avgqu-sz</code> 和 <code>await</code> 这两个数，内核到底是怎么统计出来的？</li>
-        <li>平时在 <code>top</code> 里看到的那个百分比，是不是跟 <code>await</code> 是一回事？（其实那个叫 <code>wa</code>，统计视角完全不同）</li>
-        <li>为什么 <code>%util</code> 才 57%，队列深度却已经到了 11.91？大家常说的“多队列磁盘”，在内核里到底是怎么排队的？</li>
-        <li>块层里的 <code>bio</code> 和 <code>request</code> 分别是什么角色？常看到的 <code>hctx</code> 槽位和驱动层的 <code>SQ</code> 队列，是怎么一一对上的？</li>
-        <li>既然如此，线程卡在 <code>D</code> 状态，是不是就是拿着要提交的 IO 请求，却抢不到空槽位只好先挂起？</li>
+        <li>Linux 块层的 <code>blk-mq</code> 多队列长什么样，<code>bio</code>、<code>request</code>、Tag 槽位和驱动层的 <code>SQ/CQ</code> 是怎么对上的；</li>
+        <li>线程卡在 <code>D</code> 状态时，看 <code>wchan</code> 怎么区分它到底停在哪一步；</li>
+        <li><code>iostat</code> 里的 <code>await</code>、<code>avgqu-sz</code>、<code>%util</code> 分别怎么算，为什么多队列下 <code>%util</code> 会失真，以及它和 <code>top</code> 里的 <code>wa</code> 有什么区别。</li>
       </ol>
       <p>
-        后来顺着 Linux 的 Block 层、设备驱动层一路画到硬件队列，这五个问题全都串了起来。为了方便阅读，下面先把这篇文章里最核心的三件事用大白话交代一下，后面再配两张可以动手拖动的原理图，一层一层慢慢拆开看。
+        下面按这个顺序记一下。
       </p>
-
-      <div class="verdict">
-        <div class="verdict-label">读之前可以先记住的三件事</div>
-        <ol>
-          <li><strong>现代 SSD 和云盘都是多队列并发的，单看 <code>%util</code> 很容易看走眼。</strong>因为 <code>%util</code> 只关心“某 1 毫秒里有没有至少 1 个请求在跑”，分不清当时是 1 条队列在慢悠悠地串行，还是 8 条队列一起在突发猛冲。所以真要判断盘有没有压力，得把单次耗时（<code>await</code>）和平均排队深度（<code>avgqu-sz</code>）放在一起看。</li>
-          <li><strong>块层里真正有限的资源，是提前分配好的 <code>request</code> 槽位。</strong>文件系统把读写请求打包成 <code>bio</code> 交给块层后，如果没法和已有请求合并，就必须去硬件派发队列里申请一个空闲的 <code>request</code> 编号（也就是 Tag），这个编号会和驱动队列里的命令位置一一对应。一旦所有槽位都被正在执行的 IO 占满，新来的线程就只能在入口处停下来等，进程状态也就变成了 <code>D</code>。</li>
-          <li><strong><code>top</code> 里的 <code>wa</code> 和 <code>iostat</code> 里的 <code>await</code> 衡量的根本不是同一件事。</strong><code>wa</code> 站在 CPU 的角度，看 CPU 闲着没事干、只能等磁盘的时间占了多少比例；而 <code>await</code> 站在磁盘的角度，量的是单次 IO 从进队列到做完平均花了几毫秒。如果机器上的 CPU 本身就很忙，<code>wa</code> 往往会被压得很低，但这并不代表磁盘不慢。</li>
-        </ol>
-      </div>
     </div>
 
     <!-- SECTION 01 -->
     <section id="layers">
       <div class="measure">
-        <h2><span class="sec-idx">01</span>从文件系统到闪存芯片：<code>blk-mq</code> 多队列是怎么接力的</h2>
+        <h2><span class="sec-idx">01</span><code>blk-mq</code> 多队列、<code>bio</code> 与 <code>request</code></h2>
         <p>
-          想把后面的指标和 <code>D</code> 状态都看明白，得先把一次读写请求在内核里的完整路径理清楚。早些年的 Linux 块层设计比较简单，整块磁盘只有一条全局请求队列，不管机器有多少个 CPU 核，提交 IO 时都得去抢同一把全局自旋锁。在机械硬盘时代这不算什么大事，但到了多核 CPU 搭配 NVMe SSD 或高并发云盘之后，硬件本身能同时处理成千上万个请求，那把全局锁反倒先成了瓶颈。
+          先看一次磁盘 IO 从文件系统到硬件到底经过哪几层。
         </p>
         <p>
-          于是现代 Linux 引入了 <strong><code>blk-mq</code>（Multi-Queue Block IO Queueing）</strong>，把块层改造成了“软件队列 + 硬件派发队列”的两级结构。请求从上往下走，大体要经过这样三步接力：
+          早期的 Linux 块层比较简单，整块盘只有一条全局请求队列，不管有多少个 CPU 核，提交 IO 都要抢同一把全局自旋锁。在机械硬盘时代这不算瓶颈，但换成多核 CPU 加 NVMe SSD 之后，硬件本身能并发吃下很多请求，那把全局锁反倒先顶不住了。
+        </p>
+        <p>
+          所以现在的内核用的是 <strong><code>blk-mq</code>（Multi-Queue Block IO Queueing）</strong>，把队列拆成了两级：
         </p>
         <ul>
-          <li><strong>第一步，从 CPU 进入软件队列 <code>ctx</code>（1:1）。</strong>内核给每个 CPU 核都单独配了一条软件队列 <code>ctx</code>。当某个核上的线程发出磁盘读写时，请求先落进自己核对应的 <code>ctx</code> 里，顺手把相邻扇区的小请求合并一下。因为每个核只碰自己的队列，这一步完全不需要跨核抢锁。</li>
-          <li><strong>第二步，从软件队列 <code>ctx</code> 汇入硬件派发队列 <code>hctx</code>（N:1 或 1:1）。</strong>往下对接设备时，内核会按设备支持的并发队列数创建对应的硬件派发队列 <code>hctx</code>。如果 CPU 核数比硬件队列多（比如下面图里画的 4 核配 2 条队列），就会有几个 <code>ctx</code> 共同绑定到同一条 <code>hctx</code>；如果物理 NVMe 提供的队列数足够多，也可以做到每个 <code>ctx</code> 和 <code>hctx</code> 一对一绑定。</li>
-          <li><strong>第三步，<code>hctx</code> 与驱动层的提交队列 <code>SQ</code> 一一对应往下发（1:1）。</strong>每条 <code>hctx</code> 在初始化时，就会预先分配好固定数量的 <code>struct request</code> 对象，并用 <strong>Tag 编号（比如 <code>0..63</code>）</strong>给它们逐个编上号。真正下发请求时，驱动直接拿这个 <code>Tag #k</code> 当作命令 ID（<code>cid = k</code>），把命令写进对应的 <code>SQ</code> 队列里，再写一下硬件的 Doorbell 寄存器通知设备来取。等磁盘把数据读写完，硬件会把结果写进完成队列 <code>CQ</code>，同时发一个 MSI-X 中断回来——驱动看一眼 <code>CQ</code> 里的 <code>cid = k</code>，就能立刻把 <code>hctx</code> 里对应的那个 <code>Tag #k</code> 释放出来，给下一个请求继续用。</li>
+          <li><strong>软件队列 <code>ctx</code>（每 CPU 核一条）</strong>：线程发起读写时，请求先丢进当前核自己的 <code>ctx</code>，顺便把相邻扇区的小请求合并一下。因为每个核只操作自己的队列，这一步不用跨核抢锁。</li>
+          <li><strong>硬件派发队列 <code>hctx</code>（对接设备并发队列）</strong>：如果 CPU 核数比设备支持的硬件队列多（比如下面图里是 4 核对 2 条队列），就几个 <code>ctx</code> 共用一条 <code>hctx</code>；要是物理 NVMe 提供的队列够多，也可以直接 1:1 绑定。</li>
+          <li><strong><code>hctx</code> 与驱动层的 <code>SQ/CQ</code>（1:1 对应）</strong>：每条 <code>hctx</code> 在初始化时会预先分配固定数量的 <code>struct request</code>（图里按每条 64 个画），用 <strong>Tag <code>0..63</code></strong> 编号。下发时，<code>Tag #k</code> 直接当成命令 ID（<code>cid = k</code>）写进驱动的提交队列 <code>SQ</code>，再写 Doorbell 通知硬件来取。等硬件执行完毕，把结果写回完成队列 <code>CQ</code> 并触发 MSI-X 中断，驱动看到 <code>cid = k</code>，就把 <code>hctx</code> 里对应的 <code>Tag #k</code> 还回去。</li>
         </ul>
       </div>
 
@@ -700,15 +727,15 @@
       </div>
 
       <div class="measure">
-        <h3><code>bio</code> 和 <code>request</code> 分别是干什么的？</h3>
+        <h3><code>bio</code> 和 <code>request</code> 的区别</h3>
         <p>
-          刚看上面那张图时，很容易把 <code>bio</code> 和 <code>request</code> 混在一起。其实它们只是处在相邻两步的不同数据结构：上层文件系统决定要读或写磁盘上的某一段数据时，打包交给块层的是 <code>bio</code>（Block I/O 描述符），里面写着“要操作哪块盘、从哪个扇区开始、读多少字节、数据放进哪几个内存页”。
+          看图的时候容易把 <code>bio</code> 和 <code>request</code> 混在一起，其实它们就是先后两步的结构。
         </p>
         <p>
-          这个 <code>bio</code> 进了 <code>blk-mq</code> 以后，并不会马上就去占一个新槽位。内核会先顺手看看队列里有没有扇区刚好紧挨着的现成 <code>request</code>——如果有，就把新的 <code>bio</code> 合并挂上去，所以一个 <code>request</code> 底下往往可以挂着好几个 <code>bio</code>。只有实在合并不了的时候，内核才不得不调用 <code>blk_mq_get_tag()</code>，去 <code>hctx</code> 里申请一个空闲的 Tag 编号，拿到对应的 <code>struct request</code> 槽位，再把这个 <code>bio</code> 装进去往下发。
+          上层文件系统要读或写盘上某一段数据时，打包交给块层的是 <code>bio</code>（记录了哪块盘、起始扇区、长度，以及对应哪些内存页）。<code>bio</code> 进到 <code>blk-mq</code> 之后，内核先看队列里有没有扇区刚好挨着的现成 <code>request</code>，有就直接合并挂上去，所以一个 <code>request</code> 底下可以挂好几个 <code>bio</code>。
         </p>
         <p>
-          所以你可以这样理解它们的关系：每个线程带着自己要提交的 <code>bio</code> 来到块层，真正需要排队去等的，其实是 <code>hctx</code> 里那个数量有限的 <code>request</code> Tag 槽位。只要槽位还有空，请求很快就能放行；一旦 <code>128</code> 个槽位全被在途 IO 占满，后面带着新 <code>bio</code> 过来的线程就只能先在门口停下来等。
+          只有合并不了的时候，内核才会调 <code>blk_mq_get_tag()</code>，去 <code>hctx</code> 里申请一个空闲的 Tag，拿到预先分配好的 <code>struct request</code> 槽位，再把 <code>bio</code> 装进去往下发。要是 <code>128</code> 个槽位全被在途 IO 占满了，新来的线程拿不到 Tag，就只能在 <code>blk_mq_get_tag</code> 这里挂起，等前面有请求完成、释放槽位后再继续。
         </p>
       </div>
     </section>
@@ -716,42 +743,42 @@
     <!-- SECTION 02 -->
     <section id="d-state">
       <div class="measure">
-        <h2><span class="sec-idx">02</span>线程变成 <code>D</code> 状态之后，可能卡在不同的位置</h2>
+        <h2><span class="sec-idx">02</span>线程卡在 <code>D</code> 状态，<code>wchan</code> 怎么看</h2>
         <p>
-          前面刚说到，当 <code>hctx</code> 里的 Tag 槽位被占满时，新来的线程就会在 <code>blk_mq_get_tag</code> 这里停下来，进程状态变成 <code>D</code>。这里的 <code>D</code>（<code>TASK_UNINTERRUPTIBLE</code>，不可中断睡眠）指的是：线程在内核态等待某个底层操作完成，为了防止数据结构被中途打断，连 <code>kill -9</code> 这样的信号也要等这次等待结束后才会处理。
+          上面那种拿不到 Tag 槽位挂起的情况，在 <code>top</code> 里看到的就是 <code>D</code> 状态（<code>TASK_UNINTERRUPTIBLE</code>，不可中断睡眠——等待底层操作期间连 <code>kill -9</code> 也要等唤醒后才处理）。
         </p>
         <p>
-          不过平时打开 <code>top</code> 时，不管线程究竟停在链路的哪一层，屏幕上看到的都只是一个字母 <code>D</code>。如果顺着前面那张四层架构图去看 <code>wchan</code>（也就是线程当前睡眠在哪个内核函数里），其实能分出四种完全不同的卡顿位置：
+          不过 <code>top</code> 里只显示一个字母 <code>D</code>，光看它其实分不清线程停在上面四层里的哪一步。看一下 <code>wchan</code>（线程当前睡眠在哪个内核函数里），常见的有四种情况：
         </p>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th style="width:28%;"><code>wchan</code> 内核函数</th>
-                <th style="width:24%;">停在链路的哪一层</th>
-                <th style="width:48%;">意味着什么，通常往哪查</th>
+                <th style="width:24%;">停在哪一层</th>
+                <th style="width:48%;">说明</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><code>blk_mq_get_tag</code></td>
                 <td>Block 层入口（还没发出去）</td>
-                <td><code>hctx</code> 里的 <code>request</code> 槽位已经被在途 IO 全占满了，带着新 <code>bio</code> 的线程连派发队列都进不去。这种情况最常见于磁盘打满，或者内存吃紧引发的 Page Cache 抖动。</td>
+                <td><code>hctx</code> 的 <code>request</code> 槽位已经被在途 IO 全占满了，带着新 <code>bio</code> 的线程进不去队列。常见于磁盘饱和，或者内存吃紧引发的 Page Cache 抖动。</td>
               </tr>
               <tr>
                 <td><code>wait_on_page_bit_killable</code> / <code>io_schedule</code></td>
-                <td>已经发给驱动和硬件，在等数据回来</td>
-                <td>线程其实已经顺利拿到槽位、把命令写进了 <code>SQ</code>，现在只是卡在同步等待硬件返回 MSI-X 中断、把数据填回内存页（比如同步 <code>pread</code>、缺页读盘或 <code>fsync</code>）。</td>
+                <td>已发给驱动和硬件，在等数据回来</td>
+                <td>槽位已经拿到、命令也写进了 <code>SQ</code>，线程在同步等硬件返回 MSI-X 中断把数据填回内存页（比如同步 <code>pread</code>、缺页读盘或 <code>fsync</code>）。</td>
               </tr>
               <tr>
                 <td><code>call_rwsem_down_read_failed</code> / <code>mutex_lock</code></td>
-                <td>文件系统或内存管理的内核锁</td>
-                <td>某个线程正拿着 inode 锁或者页表读写信号量去做 IO，还没有放手，于是其他刚好也要抢同一把锁的线程就跟着一起挂起了。</td>
+                <td>文件系统或内存内核锁</td>
+                <td>某个线程拿着 inode 锁或者页表读写信号量去做 IO 了，其他抢同一把锁的线程跟着挂起。</td>
               </tr>
               <tr>
                 <td><code>rpc_wait_bit_killable</code> 等</td>
-                <td>网络存储层（NFS / 远端块设备）</td>
-                <td>远端存储失联或者响应超时（尤其是 NFS 用了 hard 挂载时）。这时候看本地磁盘的 <code>iostat</code> 往往风平浪静，但机器上照样会堆出一大片 <code>D</code> 状态线程。</td>
+                <td>网络存储（NFS / 远端块）</td>
+                <td>远端存储失联或超时（特别是 NFS hard 挂载）。这时候本地磁盘的 <code>iostat</code> 通常很闲，但照样会堆出一片 <code>D</code> 状态线程。</td>
               </tr>
             </tbody>
           </table>
@@ -762,33 +789,40 @@
     <!-- SECTION 03 -->
     <section id="metrics">
       <div class="measure">
-        <h2><span class="sec-idx">03</span>回到开头那组让人疑惑的数字：<code>await</code>、<code>avgqu-sz</code> 和 <code>%util</code></h2>
+        <h2><span class="sec-idx">03</span><code>await</code>、<code>avgqu-sz</code>、<code>%util</code> 与 <code>wa</code></h2>
         <p>
-          聊完块层的队列结构，再回头看文章开头那组让人费解的读数——<code>4,714 r/s</code>、<code>avgqu-sz = 11.91</code>、<code>await = 2.46 ms</code>，但 <code>%util</code> 只有 <code>57.2%</code>——一切就都能算清楚了。
+          再回到开头那组 <code>iostat</code> 数据：<code>r/s = 4714</code>、<code>w/s = 126</code>、<code>avgqu-sz = 11.91</code>、<code>await = 2.46 ms</code>，但 <code>%util</code> 只有 <code>57.2%</code>。
         </p>
         <p>
-          <code>iostat</code> 屏幕上展示的这些指标，其实都源自内核 <code>/proc/diskstats</code> 里持续累加的几组计数器：已经完成的读写次数（<code>reads</code> / <code>writes</code>）、所有已完成请求从入队到结束的耗时总和（<code>read_ms</code> / <code>write_ms</code>），以及一个叫 <code>weighted_io_ms</code> 的加权时间——你可以把它理解成内核每过 1 毫秒就数一下“此刻队列里还有几个请求在途”，然后把每次数出来的个数累加起来。
+          这些值都是从 <code>/proc/diskstats</code> 的累计计数器算出来的。内核里持续记着已完成的读写次数（<code>reads</code> / <code>writes</code>）、所有已完成请求从入队到结束的耗时总和（<code>read_ms</code> / <code>write_ms</code>），以及 <code>weighted_io_ms</code>（可以理解成每过 1 ms 数一下当前有几个在途请求，然后把每次的个数累加起来）。
         </p>
 
         <div class="formula-grid">
           <div class="formula-item">
             <div class="formula-name">await（平均单次 IO 耗时，ms）</div>
             <div class="formula-expr">(Δread_ms + Δwrite_ms) / (Δreads + Δwrites)</div>
-            <p class="formula-note">它同时包含了在队列里排队的时间和硬件实际读写的时间；新版 <code>iostat</code> 会把它进一步拆成 <code>r_await</code> 和 <code>w_await</code>。一般来说，SSD 或云盘正常在 1–5 ms 以内，一旦超过 20 ms 体感就会明显变慢。</p>
+            <p class="formula-note">包含排队等待和硬件处理两部分时间；新版 <code>iostat</code> 会拆成 <code>r_await</code> 和 <code>w_await</code>。SSD 或云盘正常一般在 1–5 ms 以内，超过 20 ms 就能明显感觉到慢。</p>
           </div>
           <div class="formula-item">
             <div class="formula-name">avgqu-sz / aqu-sz（平均在途队列深度）</div>
             <div class="formula-expr">Δweighted_io_ms / ΔT ≈ IOPS × await(s)</div>
-            <p class="formula-note">拿开头那台机器的数据现场验算一下：读 <code>4714/s</code> 加上写 <code>126/s</code>，总 IOPS 是 <code>4840</code>，乘上 <code>2.46 ms</code>（即 <code>0.00246 s</code>），刚好等于 <code>11.91</code>，和 <code>iostat</code> 打出来的值分毫不差。</p>
+            <p class="formula-note">拿开头那组数验算一下：总 IOPS 是 <code>4714 + 126 = 4840</code>，乘以 <code>0.00246 s</code>，刚好等于 <code>11.91</code>。</p>
           </div>
         </div>
 
-        <h3>为什么 <code>%util</code> 只有 57%，队列深度却已经到了 11.91？</h3>
+        <h3>那为什么 <code>%util</code> 只有 57%，队列深度却到了 11.91？</h3>
         <p>
-          问题就出在 <code>%util</code> 的统计口径上。它的算法其实非常朴素：<strong>在 1 秒钟的时间窗口里，只要某一毫秒内有至少 1 个 IO 请求正在处理，内核就把这 1 毫秒记为“磁盘在忙”</strong>，最后拿“忙的毫秒数”除以 1000 毫秒就是 <code>%util</code>。
+          这跟 <code>%util</code> 的算法有关。在 1 秒的统计窗口里，只要某一毫秒内有至少 1 个请求在途，内核就把这 1 毫秒记为“忙”，最后算“忙的毫秒数 / 1000 ms”。在单队列机械硬盘时代这很准，因为盘一次本来就只能处理一个请求。
         </p>
         <p>
-          这种算法在早年的单队列机械硬盘上很准，因为盘片一次本来就只能伺候一个请求。可换到今天的多队列 SSD 或云盘上，它相当于把所有并发轨道上的请求全部往底部时间轴一拍——拍平之后，它根本分不清当时是只有 1 条队列在跑，还是 8 条队列同时塞满了请求。看看下面这两组对比，你一下就能明白：
+          换成支持多队列并发的 NVMe SSD 或云盘，情况就不一样了。我们可以对比下面两种场景，假设磁盘有 8 条并发队列 <code>Q0..Q7</code>：
+        </p>
+        <ul>
+          <li><strong>场景 A</strong>：只用了 <code>Q0</code> 一条队列，1 秒内一个接一个串行跑满，其余 7 条全程空着。此时任意时刻都有 1 个请求在途，算出来 <code>%util = 100%</code>，但 <code>avgqu-sz</code> 只有 <code>1.0</code>。</li>
+          <li><strong>场景 B</strong>：前 500 ms 里 8 条队列全部打满，后 500 ms 全空。这一秒的实际负载面积是场景 A 的 4 倍（<code>avgqu-sz = 4.0</code>），但因为后半秒没有请求在途，投影到底部时间轴上，<code>%util</code> 反倒只有 <code>50%</code>。</li>
+        </ul>
+        <p>
+          可见在多队列磁盘上，单看 <code>%util</code> 很容易误判。看盘到底忙不忙，还是得结合 <code>await</code>、<code>avgqu-sz</code> 和实际 IOPS/吞吐一起看：
         </p>
       </div>
 
@@ -843,9 +877,9 @@
       </div>
 
       <div class="measure">
-        <h3>顺手解开一个常见混淆：<code>top</code> 里的 <code>wa</code> 和 <code>iostat</code> 里的 <code>await</code></h3>
+        <h3><code>top</code> 里的 <code>wa</code> 和 <code>iostat</code> 里的 <code>await</code></h3>
         <p>
-          排查时经常有人把 <code>top</code> 顶部 CPU 那一行的 <code>wa</code>，和 <code>iostat</code> 里的 <code>await</code> 记混——毕竟名字里都带着“等 IO”。但它们其实站在完全相反的两个视角上看问题：
+          另外排查时经常有人把 <code>top</code> 里的 <code>wa</code> 和 <code>iostat</code> 里的 <code>await</code> 弄混，其实这两个指标统计视角完全不同：
         </p>
         <div class="table-wrap">
           <table>
@@ -854,7 +888,7 @@
                 <th style="width:16%;">指标</th>
                 <th style="width:22%;">位置与单位</th>
                 <th style="width:18%;">统计视角</th>
-                <th style="width:44%;">平时容易踩的误区</th>
+                <th style="width:44%;">说明</th>
               </tr>
             </thead>
             <tbody>
@@ -862,13 +896,13 @@
                 <td><code>wa</code> (<code>%iowait</code>)</td>
                 <td><code>top</code> / <code>vmstat</code>（%）</td>
                 <td><strong>CPU 视角</strong></td>
-                <td>统计的是 CPU 空闲且至少有 1 个进程在等 IO 的时间占比。如果机器上 CPU 本身已经跑得很满（比如 <code>us+sy=95%</code>），哪怕磁盘其实已经慢到卡死，<code>wa</code> 最多也只能显示到 <code>5%</code>。</td>
+                <td>CPU 空闲且至少有 1 个进程在等 IO 的时间占比。如果 CPU 本身就很忙（比如 <code>us+sy=95%</code>），哪怕磁盘已经慢到卡死，<code>wa</code> 最多也只能显示到 <code>5%</code>。</td>
               </tr>
               <tr>
                 <td><code>await</code></td>
                 <td><code>iostat -xz</code>（ms）</td>
                 <td><strong>磁盘视角</strong></td>
-                <td>统计的是单次磁盘 IO 从入队到完成的真实平均耗时，完全不受 CPU 忙闲的影响，所以更能直接反映磁盘快不快。</td>
+                <td>单次磁盘 IO 从入队到完成的真实平均耗时，不受 CPU 忙闲影响，直接反映磁盘快慢。</td>
               </tr>
             </tbody>
           </table>
@@ -879,30 +913,197 @@
     <!-- SECTION 04 -->
     <section id="commands">
       <div class="measure">
-        <h2><span class="sec-idx">04</span>下次怀疑磁盘有问题时，顺手可以敲的几条命令</h2>
+        <h2><span class="sec-idx">04</span>常用排查命令</h2>
         <p>
-          上面这些原理落到日常排障里，其实用不到多复杂的工具。通常按顺序敲下面这四条命令，几分钟内就能把“盘到底慢不慢、线程卡在哪一层、盘有几条队列、是谁在狂读写”全确认下来：
+          平时排查磁盘问题，基本就靠下面这四条命令：
         </p>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>1. 看磁盘延迟、队列深度与读写吞吐（跳过第 1 组启动以来的均值，看后面的实时数据）</span><button class="copy-btn" data-copy="iostat -xz 1">复制</button></div>
+          <div class="cmd-head"><span>1. 看磁盘延迟、队列深度与吞吐（跳过第 1 组启动以来的均值）</span><button class="copy-btn" data-copy="iostat -xz 1">复制</button></div>
           <pre><code>iostat -xz 1</code></pre>
         </div>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>2. 查所有 D 状态线程分别停在哪个内核函数（wchan）</span><button class="copy-btn" data-copy="ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20">复制</button></div>
+          <div class="cmd-head"><span>2. 查所有 D 状态线程停在哪个内核函数（wchan）</span><button class="copy-btn" data-copy="ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20">复制</button></div>
           <pre><code>ps -eLo stat,wchan:24,comm | awk '$1 ~ /^D/ {print $2, $3}' | sort | uniq -c | sort -rn | head -n 20</code></pre>
         </div>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>3. 查看某块盘真实的 hctx 数量、绑定 CPU 与 Tag 槽位数（把 vdb 换成实际盘名）</span><button class="copy-btn" data-copy="head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags">复制</button></div>
+          <div class="cmd-head"><span>3. 看某块盘实际的 hctx 数量、绑定 CPU 和 Tag 槽位数（把 vdb 换成实际盘名）</span><button class="copy-btn" data-copy="head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags">复制</button></div>
           <pre><code>head -n 5 /sys/block/vdb/mq/*/cpu_list /sys/block/vdb/mq/*/nr_tags</code></pre>
         </div>
 
         <div class="cmd-block">
-          <div class="cmd-head"><span>4. 按进程拆出究竟是谁在读写磁盘（连带 kswapd0 / jbd2 这类内核线程）</span><button class="copy-btn" data-copy="sudo pidstat -d -u 2 2">复制</button></div>
+          <div class="cmd-head"><span>4. 按进程拆出谁在读写磁盘（含 kswapd0 / jbd2 等内核线程）</span><button class="copy-btn" data-copy="sudo pidstat -d -u 2 2">复制</button></div>
           <pre><code>sudo pidstat -d -u 2 2</code></pre>
         </div>
+      </div>
+    </section>
+
+    <!-- SECTION 05 -->
+    <section id="pavilion-sec">
+      <div class="measure">
+        <h2><span class="sec-idx">05</span>放到整个 Linux 内核里看：块 IO 在哪一层</h2>
+        <p>
+          聊完上面这些细节，如果把 <em>Understanding the Linux Kernel</em> 讲的整套内核系统知识按运行时的层次画成一座 5 层藏经阁，这篇文章涉及的块 IO 核心正好落在 <strong>3F 通用块层（<code>blk-mq</code>）</strong>和 <strong>2F 块设备驱动（<code>SQ/CQ</code>）</strong>；而前一篇聊的内存回收、Page Cache 抖动和 <code>D</code> 状态，则住在它正上方的 <strong>4F 核心子系统大殿</strong>。点击图里任意房间可以查看对应说明：
+        </p>
+      </div>
+
+      <!-- Interactive Figure 3: Linux Kernel Pavilion -->
+      <div class="figure">
+        <div class="figure-bar">
+          <span class="figure-caption-top">图 3 · Linux 内核藏经阁（点击房间查看职责与本文覆盖范围）</span>
+          <span style="font-size:12px;color:var(--ink-muted);">蓝框 = 本文块 IO 核心 ｜ 绿框 = 前一篇已涉及 ｜ 虚线 = 未展开</span>
+        </div>
+        <div class="figure-body">
+          <svg id="pavilionSvg" viewBox="0 0 860 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Linux 内核藏经阁系统架构楼层图">
+            <defs>
+              <marker id="pav-arr-b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--blue)" />
+              </marker>
+              <marker id="pav-arr-g" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--green)" />
+              </marker>
+            </defs>
+
+            <!-- Roof -->
+            <path d="M 64 32 Q 110 26 165 14 L 430 4 L 695 14 Q 750 26 796 32 L 774 37 L 86 37 Z"
+                  fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.3" />
+            <text x="430" y="25" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">
+              Understanding the Linux Kernel · 藏经阁（从用户态入口到硬件地基）
+            </text>
+
+            <!-- Pillars & Base -->
+            <line x1="88" y1="37" x2="88" y2="346" stroke="var(--rule-strong)" stroke-width="1.5" />
+            <line x1="772" y1="37" x2="772" y2="346" stroke="var(--rule-strong)" stroke-width="1.5" />
+            <rect x="64" y="344" width="732" height="8" rx="3" fill="var(--svg-cell)" stroke="var(--rule-strong)" stroke-width="1" />
+
+            <!-- 5F -->
+            <text x="44" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">5F</text>
+            <text x="44" y="79" text-anchor="middle" font-size="12" fill="var(--ink-muted)">入口层</text>
+            <line x1="88" y1="90" x2="772" y2="90" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+
+            <g class="pav-room" data-room="syscall">
+              <rect class="pav-bg" x="98" y="44" width="322" height="40" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
+              <text x="112" y="62" font-size="12.5" font-weight="600" fill="var(--ink)">系统调用门廊 · Syscall</text>
+              <text x="112" y="78" font-size="12" fill="var(--ink-muted)">read / pread / write / mmap / brk</text>
+            </g>
+            <g class="pav-room" data-room="obs">
+              <rect class="pav-bg" x="430" y="44" width="332" height="40" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
+              <text x="444" y="62" font-size="12.5" font-weight="600" fill="var(--ink)">观测窗口 · /proc &amp; /sys</text>
+              <text x="444" y="78" font-size="12" fill="var(--ink-muted)">top / vmstat / iostat / diskstats &amp; zoneinfo</text>
+            </g>
+
+            <!-- 4F -->
+            <text x="44" y="122" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">4F</text>
+            <text x="44" y="137" text-anchor="middle" font-size="12" fill="var(--ink-muted)">主殿层</text>
+            <line x1="88" y1="164" x2="772" y2="164" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+
+            <g class="pav-room" data-room="proc">
+              <rect class="pav-bg" x="98" y="98" width="160" height="58" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
+              <text x="110" y="117" font-size="12.5" font-weight="600" fill="var(--ink)">进程与调度殿</text>
+              <text x="110" y="134" font-size="12" fill="var(--ink-muted)">CFS · Load · wchan</text>
+              <text x="110" y="149" font-size="12" fill="var(--green)">● D 状态阻塞</text>
+            </g>
+            <g class="pav-room" data-room="vfs">
+              <rect class="pav-bg" x="266" y="98" width="166" height="58" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.2" />
+              <text x="278" y="117" font-size="12.5" font-weight="600" fill="var(--ink)">VFS 与页缓存殿</text>
+              <text x="278" y="134" font-size="12" fill="var(--ink-muted)">inode · ext4 / xfs</text>
+              <text x="278" y="149" font-size="12" fill="var(--green)">● Page Cache 抖动</text>
+            </g>
+            <g class="pav-room" data-room="mm">
+              <rect class="pav-bg" x="440" y="98" width="174" height="58" rx="6" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.4" />
+              <text x="452" y="117" font-size="12.5" font-weight="600" fill="var(--ink)">内存管理与回收殿</text>
+              <text x="452" y="134" font-size="12" fill="var(--ink-muted)">Anon · Slab · 水位线</text>
+              <text x="452" y="149" font-size="12" fill="var(--green)">● kswapd0 / OOM</text>
+            </g>
+            <g class="pav-room" data-room="net">
+              <rect class="pav-bg" x="622" y="98" width="140" height="58" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.1" stroke-dasharray="3 2" />
+              <text x="634" y="117" font-size="12.5" font-weight="600" fill="var(--ink-muted)">网络与 IPC 殿</text>
+              <text x="634" y="134" font-size="12" fill="var(--ink-muted)">TCP/IP · Socket</text>
+              <text x="634" y="149" font-size="12" fill="var(--ink-muted)">○ 未展开</text>
+            </g>
+
+            <!-- 3F -->
+            <text x="44" y="196" text-anchor="middle" font-size="12" font-weight="700" fill="var(--blue)">3F ★</text>
+            <text x="44" y="211" text-anchor="middle" font-size="12" fill="var(--blue)">块 IO 层</text>
+            <line x1="88" y1="232" x2="772" y2="232" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+
+            <g class="pav-room is-selected" data-room="blkmq">
+              <rect class="pav-bg" x="98" y="172" width="492" height="52" rx="7" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="2.2" />
+              <text x="112" y="192" font-size="13" font-weight="700" fill="var(--ink)">★ 通用块层 · Generic Block Layer（blk-mq 多队列核心）</text>
+              <text x="112" y="212" font-size="12" fill="var(--ink-2)">bio → ctx → hctx [Tag 槽位 / request] · blk_mq_get_tag · await / avgqu-sz / %util</text>
+            </g>
+            <g class="pav-room" data-room="other-subsys">
+              <rect class="pav-bg" x="598" y="172" width="164" height="52" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.1" stroke-dasharray="3 2" />
+              <text x="610" y="192" font-size="12.5" font-weight="600" fill="var(--ink-muted)">字符 / 网卡子系统</text>
+              <text x="610" y="211" font-size="12" fill="var(--ink-muted)">TTY · NAPI / qdisc ○</text>
+            </g>
+
+            <!-- 2F -->
+            <text x="44" y="261" text-anchor="middle" font-size="12" font-weight="700" fill="var(--blue)">2F ★</text>
+            <text x="44" y="276" text-anchor="middle" font-size="12" fill="var(--ink-muted)">驱动层</text>
+            <line x1="88" y1="294" x2="772" y2="294" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 3" />
+
+            <g class="pav-room" data-room="blkdrv">
+              <rect class="pav-bg" x="98" y="240" width="430" height="46" rx="6" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.4" />
+              <text x="112" y="259" font-size="12.5" font-weight="600" fill="var(--ink)">★ 块设备驱动 · nvme / virtio-blk</text>
+              <text x="112" y="276" font-size="12" fill="var(--ink-2)">SQ/CQ 环形队列 (cid ↔ Tag) · Doorbell · MSI-X 硬中断回调</text>
+            </g>
+            <g class="pav-room" data-room="irq">
+              <rect class="pav-bg" x="536" y="240" width="226" height="46" rx="6" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.1" stroke-dasharray="3 2" />
+              <text x="548" y="259" font-size="12.5" font-weight="600" fill="var(--ink-muted)">中断下半部与总线驱动</text>
+              <text x="548" y="276" font-size="12" fill="var(--ink-muted)">Softirq · Workqueue · PCIe ○</text>
+            </g>
+
+            <!-- 1F -->
+            <text x="44" y="317" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink-muted)">1F</text>
+            <text x="44" y="332" text-anchor="middle" font-size="12" fill="var(--ink-muted)">地基层</text>
+
+            <g class="pav-room" data-room="hw">
+              <rect class="pav-bg" x="98" y="302" width="664" height="36" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" stroke-width="1.2" />
+              <text x="112" y="324" font-size="12" fill="var(--ink)">
+                硬件地基：多核 CPU / MMU · 物理内存 (NUMA) · 中断控制器 (APIC) · NVMe SSD 多通道 Flash Die / 云盘后端 · DMA
+              </text>
+            </g>
+
+            <!-- Vertical Path -->
+            <line x1="349" y1="156" x2="349" y2="170" stroke="var(--blue)" stroke-width="2" marker-end="url(#pav-arr-b)" />
+            <line x1="313" y1="224" x2="313" y2="238" stroke="var(--blue)" stroke-width="2" marker-end="url(#pav-arr-b)" />
+            <line x1="313" y1="286" x2="313" y2="300" stroke="var(--blue)" stroke-width="2" marker-end="url(#pav-arr-b)" />
+            <path d="M 178 172 L 178 158" stroke="var(--green)" stroke-width="1.8" stroke-dasharray="3 2" marker-end="url(#pav-arr-g)" />
+
+            <!-- Right Locator -->
+            <path d="M 786 174 L 796 174 L 796 284 L 786 284" fill="none" stroke="var(--blue)" stroke-width="1.8" />
+            <text x="803" y="220" font-size="12" font-weight="700" fill="var(--blue)">本文</text>
+            <text x="803" y="236" font-size="12" font-weight="700" fill="var(--blue)">块 IO</text>
+            <text x="803" y="252" font-size="12" font-weight="700" fill="var(--blue)">所在层</text>
+          </svg>
+        </div>
+        <div class="pav-detail">
+          <div class="pav-detail-head">
+            <span id="pavBadge" class="pav-badge" style="background:var(--blue-soft);color:var(--blue);">3F · 本文核心</span>
+            <strong id="pavTitle">通用块层 · Generic Block Layer（blk-mq 多队列核心）</strong>
+          </div>
+          <div id="pavDesc">上承 VFS/Page Cache 发下来的 bio，下接设备驱动的 SQ/CQ。本文讨论的 4-CPU ctx → 2×64 hctx Tag 槽位、blk_mq_get_tag 拿不到槽位挂起进 D 状态，以及 iostat 的 await / avgqu-sz / %util 都位于这一层。（注：ULK 第 3 版对应 Linux 2.6 单队列时代，现代内核已将这一层重构为 blk-mq。）</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 06 -->
+    <section id="refs">
+      <div class="measure">
+        <h2><span class="sec-idx">06</span>小结与参考资料</h2>
+        <p>
+          把 <code>blk-mq</code> 的两级队列、<code>hctx ↔ SQ</code> 的槽位对应关系和 <code>/proc/diskstats</code> 的统计口径串起来之后，之前 <code>iostat</code> 里那些反直觉的数字就都能对上号了。
+        </p>
+        <ul>
+          <li><a href="/2026/12/07/linux-high-load-troubleshooting/">8 核机器 Load 飙到 90：从 top 到 Page Cache 抖动的完整排障思路</a>（前一篇排障记录）</li>
+          <li><a href="https://docs.kernel.org/block/stat.html" target="_blank" rel="noopener">Linux Kernel Docs: Block layer statistics in /sys/block/&lt;dev&gt;/stat</a></li>
+          <li><a href="https://docs.kernel.org/block/blk-mq.html" target="_blank" rel="noopener">Linux Kernel Docs: Multi-Queue Block IO Queueing Mechanism (blk-mq)</a></li>
+          <li><em>Understanding the Linux Kernel, 3rd Edition</em>（注：原书对应 2.6 单队列时代，现代内核已在通用块层重构为 <code>blk-mq</code>）</li>
+        </ul>
+        <p style="color:var(--ink-muted);margin-top:20px;">本文完。</p>
       </div>
     </section>
 
@@ -917,11 +1118,13 @@
   <aside class="toc" aria-label="文章目录">
     <div class="toc-label">目录</div>
     <ul id="tocList">
-      <li><a href="#top" class="active">先记住三件事</a></li>
-      <li><a href="#layers">01 blk-mq 多队列接力</a></li>
-      <li><a href="#d-state">02 D 状态的四种位置</a></li>
+      <li><a href="#top" class="active">引子</a></li>
+      <li><a href="#layers">01 blk-mq、bio 与 request</a></li>
+      <li><a href="#d-state">02 D 状态与 wchan</a></li>
       <li><a href="#metrics">03 await、avgqu-sz 与 %util</a></li>
-      <li><a href="#commands">04 排障常用命令</a></li>
+      <li><a href="#commands">04 常用排查命令</a></li>
+      <li><a href="#pavilion-sec">05 内核藏经阁位置</a></li>
+      <li><a href="#refs">06 小结与参考资料</a></li>
     </ul>
   </aside>
 </div>
@@ -1135,6 +1338,45 @@
     rB.setAttribute('opacity', '0.88');
     tB.appendChild(rB);
   }
+
+  // Figure 3: Linux Kernel Pavilion room click handler
+  const PAV_ROOMS = {
+    syscall: { badge: '5F · 入口层', tone: 'green', title: '系统调用门廊（Syscall）', desc: '用户态进程进入内核的统一入口。read/pread/write 触发文件读写，mmap 触发缺页异常，所有 IO 与内存阻塞都从这里往下传导。' },
+    obs: { badge: '5F · 入口层', tone: 'green', title: '观测窗口（/proc & /sys）', desc: '/proc/diskstats 产出 iostat 的 await、avgqu-sz 和 %util，/proc/meminfo 与 /proc/zoneinfo 暴露 Page Cache、AnonPages、Slab 与内存水位线。' },
+    proc: { badge: '4F · 已涉及', tone: 'green', title: '进程与调度殿（Process & Scheduler）', desc: '管理 task_struct、CFS 调度与进程状态。Load 飙高背后往往是大量线程卡在 D 状态（TASK_UNINTERRUPTIBLE），需要看 wchan 定位阻塞点。' },
+    vfs: { badge: '4F · 已涉及', tone: 'green', title: 'VFS 与页缓存殿（VFS & Page Cache）', desc: '统一文件系统的抽象层，Page Cache 位于块设备之前。前一篇遇到的就是 0 Swap 下 Page Cache 被挤压导致的反复读盘抖动。' },
+    mm: { badge: '4F · 前一篇核心', tone: 'green', title: '内存管理与回收殿（Memory Management & Reclaim）', desc: 'AnonPages 与文件页的竞争、Slab（SReclaimable/SUnreclaim）、Zone min/low/high 水位线、kswapd0 后台回收、Direct Reclaim 与 OOM Killer。' },
+    net: { badge: '4F · 未展开', tone: 'muted', title: '网络协议栈与 IPC 殿（Networking & IPC）', desc: '与存储 IO 平行的一套子系统：sk_buff、TCP 拥塞控制、epoll 事件驱动、Socket 缓冲区以及 Pipe/Futex/共享内存。' },
+    blkmq: { badge: '3F · 本文核心', tone: 'blue', title: '通用块层 · Generic Block Layer（blk-mq 多队列核心）', desc: '上承 VFS/Page Cache 发下来的 bio，下接设备驱动的 SQ/CQ。本文讨论的 4-CPU ctx → 2×64 hctx Tag 槽位、blk_mq_get_tag 拿不到槽位挂起进 D 状态，以及 iostat 的 await / avgqu-sz / %util 都位于这一层。（注：ULK 第 3 版对应 Linux 2.6 单队列时代，现代内核已将这一层重构为 blk-mq。）' },
+    'other-subsys': { badge: '3F · 未展开', tone: 'muted', title: '字符设备与网卡排队子系统（TTY / NAPI / qdisc）', desc: '与通用块层处在同一层级的兄弟模块：字符设备（终端/串口/随机数）和网络流控排队层（qdisc、NAPI 收包）。' },
+    blkdrv: { badge: '2F · 本文涉及', tone: 'blue', title: '块设备驱动层（nvme / virtio-blk）', desc: '把 3F 的 request 写入硬件环形队列（SQ）并敲 Doorbell 通知设备；硬件完成后通过 CQ + MSI-X 中断把 cid/Tag 归还给 3F 并唤醒 D 状态线程。' },
+    irq: { badge: '2F · 未展开', tone: 'muted', title: '中断下半部与总线驱动（Softirq / Workqueue / PCIe）', desc: '硬中断之后延后执行的机制（Softirq、Workqueue），以及 PCIe 设备枚举与 DMA 映射管理。' },
+    hw: { badge: '1F · 硬件地基', tone: 'muted', title: '硬件与架构地基层（CPU / NUMA / NVMe / DMA）', desc: '多核 CPU 与 MMU、NUMA 内存节点、APIC 中断控制器，以及 NVMe SSD 多通道 Flash Die / 云盘分布式后端——这也是多队列下 %util 失真的物理根源。' }
+  };
+  const pavRooms = document.querySelectorAll('.pav-room');
+  const pavBadge = document.getElementById('pavBadge');
+  const pavTitle = document.getElementById('pavTitle');
+  const pavDesc = document.getElementById('pavDesc');
+  pavRooms.forEach(el => {
+    el.addEventListener('click', () => {
+      const info = PAV_ROOMS[el.dataset.room];
+      if (!info) return;
+      pavRooms.forEach(r => r.classList.toggle('is-selected', r === el));
+      pavBadge.textContent = info.badge;
+      pavTitle.textContent = info.title;
+      pavDesc.textContent = info.desc;
+      if (info.tone === 'blue') {
+        pavBadge.style.background = 'var(--blue-soft)';
+        pavBadge.style.color = 'var(--blue)';
+      } else if (info.tone === 'green') {
+        pavBadge.style.background = 'var(--green-soft)';
+        pavBadge.style.color = 'var(--green)';
+      } else {
+        pavBadge.style.background = 'var(--svg-cell)';
+        pavBadge.style.color = 'var(--ink-muted)';
+      }
+    });
+  });
 
   // Copy buttons
   document.querySelectorAll('.copy-btn').forEach(b => {
