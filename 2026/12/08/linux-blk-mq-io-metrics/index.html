@@ -586,15 +586,15 @@
         </p>
         <ul>
           <li><strong>软件队列 <code>ctx</code>（每 CPU 核一条）</strong>：线程发起读写时，请求先丢进当前核自己的 <code>ctx</code>，顺便把相邻扇区的小请求合并一下。因为每个核只操作自己的队列，这一步不用跨核抢锁。</li>
-          <li><strong>硬件派发队列 <code>hctx</code>（对接设备并发队列）</strong>：如果 CPU 核数比设备支持的硬件队列多（比如下面图里是 4 核对 2 条队列），就几个 <code>ctx</code> 共用一条 <code>hctx</code>；要是物理 NVMe 提供的队列够多，也可以直接 1:1 绑定。</li>
-          <li><strong><code>hctx</code> 与驱动层的 <code>SQ/CQ</code>（1:1 对应）</strong>：每条 <code>hctx</code> 在初始化时会预先分配固定数量的 <code>struct request</code>（图里按每条 64 个画），用 <strong>Tag <code>0..63</code></strong> 编号。下发时，<code>Tag #k</code> 直接当成命令 ID（<code>cid = k</code>）写进驱动的提交队列 <code>SQ</code>，再写 Doorbell 通知硬件来取。等硬件执行完毕，把结果写回完成队列 <code>CQ</code> 并触发 MSI-X 中断，驱动看到 <code>cid = k</code>，就把 <code>hctx</code> 里对应的 <code>Tag #k</code> 还回去。</li>
+          <li><strong>硬件派发队列 <code>hctx</code>（对接设备并发队列）</strong>：如果 CPU 核数比设备支持的硬件队列多，就几个 <code>ctx</code> 共用一条 <code>hctx</code>；要是物理 NVMe 提供的队列够多，也可以直接 1:1 绑定。<strong>注意：下面图里画的 4 CPU、2 条队列（<code>hctx0/1</code>、<code>SQ0/1</code>）和每条 64 个槽位只是示例</strong>；实际机器上完全可能有 <code>SQ2</code>、<code>SQ3</code> 甚至几十条队列（云盘 <code>virtio-blk</code> 常见 1–8 条，物理 NVMe 往往跟 CPU 核数一样多），每条队列的深度（<code>nr_tags</code>）也可能是 64、128、256 或 1024，具体可以用文末的命令看 <code>/sys/block/&lt;盘名&gt;/mq/</code>。</li>
+          <li><strong><code>hctx</code> 与驱动层的 <code>SQ/CQ</code>（1:1 对应）</strong>：每条 <code>hctx</code> 在初始化时会预先分配固定数量的 <code>struct request</code>（图里按每条 64 个举例），用 <strong>Tag <code>0..63</code></strong> 编号。下发时，驱动把 <code>Tag #k</code> 当成命令 ID（<code>cid = k</code>）写进环形提交队列 <code>SQ</code> 的当前 <code>tail</code> 位置，再写 Doorbell 通知硬件来取。等硬件执行完毕，把结果写回配对的环形完成队列 <code>CQ</code> 并触发 MSI-X 中断，驱动从 <code>CQ</code> 里读出 <code>cid = k</code>，就把 <code>hctx</code> 里对应的 <code>Tag #k</code> 还回去。</li>
         </ul>
       </div>
 
       <!-- Interactive Figure 1 -->
       <div class="figure">
         <div class="figure-bar">
-          <span class="figure-caption-top">图 1 · Linux 磁盘 IO 四层架构（4 CPU · ctx → hctx 2×64 ↔ SQ 2×64）</span>
+          <span class="figure-caption-top">图 1 · Linux 磁盘 IO 四层架构（以 4 CPU、2 条队列 × 64 槽位为例）</span>
           <div class="figure-controls">
             <label>
               在途 request
@@ -683,21 +683,21 @@
             <text x="20" y="294" font-size="12" font-weight="700" fill="var(--ink-muted)">设备驱动层（NVMe / virtio-blk）— SQ 为 64 槽位环形队列（Ring Buffer，head 消费 / tail 写入）+ 对应 CQ</text>
 
             <rect id="sq0Box" x="24" y="302" width="302" height="138" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
-            <text x="34" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ0 环形队列 (64 槽位 · cid=Tag)</text>
-            <text x="34" y="336" font-size="11" fill="var(--green)">● head=0（硬件取走）</text>
+            <text x="34" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ0 环形队列（示例 64 槽位）</text>
+            <text x="34" y="336" font-size="11" fill="var(--green)">● head（硬件取走，示意=0）</text>
             <text id="sq0TailLbl" x="34" y="352" font-size="11" fill="var(--blue)">● tail=12（驱动写入）</text>
             <text x="34" y="374" font-size="11" fill="var(--ink-muted)">顺时针写入，满 64 回绕</text>
-            <text x="34" y="392" font-size="11" fill="var(--ink-muted)">完成后经 CQ0 回传 cid</text>
+            <text x="34" y="392" font-size="11" fill="var(--ink-muted)">完成后经 CQ0 环回传 cid</text>
             <g id="sq0Ring"></g>
             <text x="244" y="370" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">SQ0</text>
             <text x="244" y="385" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">Ring + CQ0</text>
 
             <rect id="sq1Box" x="344" y="302" width="316" height="138" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
-            <text x="354" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ1 环形队列 (64 槽位 · cid=Tag)</text>
-            <text x="354" y="336" font-size="11" fill="var(--green)">● head=0（硬件取走）</text>
+            <text x="354" y="318" font-size="12" font-weight="700" fill="var(--ink)">SQ1 环形队列（示例 64 槽位）</text>
+            <text x="354" y="336" font-size="11" fill="var(--green)">● head（硬件取走，示意=0）</text>
             <text id="sq1TailLbl" x="354" y="352" font-size="11" fill="var(--blue)">● tail=12（驱动写入）</text>
             <text x="354" y="374" font-size="11" fill="var(--ink-muted)">顺时针写入，满 64 回绕</text>
-            <text x="354" y="392" font-size="11" fill="var(--ink-muted)">完成后经 CQ1 回传 cid</text>
+            <text x="354" y="392" font-size="11" fill="var(--ink-muted)">完成后经 CQ1 环回传 cid</text>
             <g id="sq1Ring"></g>
             <text x="574" y="370" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">SQ1</text>
             <text x="574" y="385" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">Ring + CQ1</text>
@@ -734,7 +734,7 @@
           </svg>
         </div>
         <div class="figure-foot">
-          操作提示：拖动右上角滑块至 <code>128 / 128</code> 或点「模拟打满」，观察 <code>hctx</code> 与 <code>SQ</code> 槽位同步耗尽并触发 <code>blk_mq_get_tag</code>；点击任意格子可高亮上下对应的同一编号。
+          说明：图里以 2 条队列（<code>SQ0</code>/<code>SQ1</code>）× 64 槽位为例，实际设备可以有 <code>SQ2</code>、<code>SQ3</code>… 更多队列；拖动滑块时 <code>head</code> 固定在 0 仅作演示（实际运行中 <code>head</code> 也会随硬件取走命令顺时针前进）。另外，图里点击 <code>Tag #k</code> 高亮 <code>SQ</code> 同号扇区是为了直观展示对应关系；实际由于磁盘乱序完成，驱动是把 <code>cid = Tag #k</code> 写进当前 <code>SQ[tail]</code>，完成后再由 <code>CQ</code> 环形队列把 <code>cid</code> 带回来释放对应的 <code>Tag #k</code>。
         </div>
       </div>
 
@@ -747,7 +747,7 @@
           上层文件系统要读或写盘上某一段数据时，打包交给块层的是 <code>bio</code>（记录了哪块盘、起始扇区、长度，以及对应哪些内存页）。<code>bio</code> 进到 <code>blk-mq</code> 之后，内核先看队列里有没有扇区刚好挨着的现成 <code>request</code>，有就直接合并挂上去，所以一个 <code>request</code> 底下可以挂好几个 <code>bio</code>。
         </p>
         <p>
-          只有合并不了的时候，内核才会调 <code>blk_mq_get_tag()</code>，去 <code>hctx</code> 里申请一个空闲的 Tag，拿到预先分配好的 <code>struct request</code> 槽位，再把 <code>bio</code> 装进去往下发。要是 <code>128</code> 个槽位全被在途 IO 占满了，新来的线程拿不到 Tag，就只能在 <code>blk_mq_get_tag</code> 这里挂起，等前面有请求完成、释放槽位后再继续。
+          只有合并不了的时候，内核才会调 <code>blk_mq_get_tag()</code>，去 <code>hctx</code> 里申请一个空闲的 Tag，拿到预先分配好的 <code>struct request</code> 槽位，再把 <code>bio</code> 装进去往下发。要是当前这条 <code>hctx</code> 的 Tag 槽位全被在途 IO 占满了（比如上图示例里 <code>2×64 = 128</code> 个槽位全满），新来的线程拿不到 Tag，就只能在 <code>blk_mq_get_tag</code> 这里挂起，等前面有请求完成、释放槽位后再继续。
         </p>
       </div>
     </section>
@@ -841,7 +841,7 @@
       <!-- Figure 2: 8 tracks side-by-side -->
       <div class="figure">
         <div class="figure-bar">
-          <span class="figure-caption-top">图 2 · 8 并发多队列磁盘（Q0–Q7）：相同 1 秒窗口内两种负载的 %util 投影对比</span>
+          <span class="figure-caption-top">图 2 · 假设 8 并发队列（Q0–Q7，示例）：1 秒窗口内两种负载的 %util 投影对比</span>
           <span style="font-size:12px;color:var(--ink-muted);">把 8 条轨道往底部一拍 = %util；8 条轨道总面积 = avgqu-sz</span>
         </div>
         <div class="figure-body">
