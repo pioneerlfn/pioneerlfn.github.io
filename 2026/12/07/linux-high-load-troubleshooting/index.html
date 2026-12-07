@@ -161,12 +161,72 @@
   }
   .theme-btn:hover { border-color: var(--accent); }
 
-  /* Layout */
-  .container {
-    max-width: 1120px;
+  /* Layout with Sticky TOC */
+  .page-shell {
+    max-width: 1360px;
     margin: 0 auto;
     padding: 28px 24px 72px;
+    display: grid;
+    grid-template-columns: minmax(0, 1080px) 220px;
+    gap: 24px;
+    align-items: start;
+    justify-content: center;
   }
+  .container {
+    min-width: 0;
+  }
+  .toc-sidebar {
+    position: sticky;
+    top: 76px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 14px;
+    box-shadow: var(--shadow);
+  }
+  .toc-title {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    margin: 0 0 10px 8px;
+  }
+  .toc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .toc-list a {
+    display: block;
+    text-decoration: none;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    padding: 5px 8px;
+    border-radius: 7px;
+    border-left: 2px solid transparent;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .toc-list a:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .toc-list a.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-left-color: var(--accent);
+    font-weight: 600;
+  }
+  .toc-list a.toc-sub {
+    padding-left: 18px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .toc-list a.toc-sub.active { color: var(--accent); }
 
   /* Hero */
   .hero {
@@ -651,6 +711,28 @@
   footer a { color: var(--accent); text-decoration: none; }
   footer a:hover { text-decoration: underline; }
 
+  @media (max-width: 1240px) {
+    .page-shell {
+      grid-template-columns: minmax(0, 1080px);
+    }
+    .toc-sidebar {
+      position: static;
+      order: -1;
+      padding: 14px 16px;
+    }
+    .toc-list {
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .toc-list a {
+      border-left: none;
+      background: var(--surface-2);
+      padding: 4px 10px;
+      font-size: 12.5px;
+    }
+    .toc-list a.toc-sub { padding-left: 10px; }
+  }
   @media (max-width: 960px) {
     .kpi-grid, .keys-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid-2, .cmd-grid, .plan-grid, .inspector-grid { grid-template-columns: 1fr; }
@@ -684,6 +766,7 @@
   </div>
 </header>
 
+<div class="page-shell">
 <main class="container" id="top">
 
   <!-- HERO + TL;DR -->
@@ -1108,7 +1191,7 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
     </div>
 
     <!-- Extended Case: Same Methodology, Different Outcome (Thrashing vs Periodic OOM) -->
-    <div class="card" style="margin-top:16px;">
+    <div class="card" id="case-b" style="margin-top:16px;scroll-margin-top:76px;">
       <h3>延伸案例：同一套方法论，如何区分“持续抖动”与“周期性 OOM”？</h3>
       <p style="font-size:13.5px;color:var(--text-secondary);margin:0 0 14px;">
         同样是 <strong>8C / 15 GiB / 0 Swap</strong> 且核心存储组件未设内存上限的另一台分析节点，也出现了 Load 飙升至 <strong>92.60</strong>、平时长期维持 <strong>8–14</strong> 的现象。直接套用上面五步方法论，3 分钟就分辨出它与案例 A 的不同演化形态：
@@ -1199,7 +1282,7 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
             <tr>
               <td><strong>Step 5</strong><br>收敛与止血</td>
               <td>检查引擎配置：容器未设 <code>memory</code> 上限，配置文件既无 <code>mem_limit</code>，JNI 堆还写着 <code>-Xmx15g</code>。</td>
-              <td>不动上层观测采样，直接把 <code>olap-coordinator</code> 堆从 3G 收到 2G，给 <code>olap-engine</code> 显式配置 <code>mem_limit = 6G</code>（JNI 收到 1G），让引擎在 6G 边界自主回收，彻底阻断宿主机 OOM 循环。</td>
+              <td>不动上层观测采样，直接把 <code>olap-coordinator</code> 堆从 3G 收到 2G，给 <code>olap-engine</code> 显式配置 <code>mem_limit = 8G</code>（JNI 收到 2G），兼顾单条 ~4G 大查询与 2G+ 宿主机余量，让引擎在 7.2G 软限自主回收，彻底阻断宿主机 OOM 循环。</td>
             </tr>
           </tbody>
         </table>
@@ -1373,6 +1456,20 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
   </footer>
 </main>
 
+<aside class="toc-sidebar" aria-label="文章目录">
+  <div class="toc-title">目录</div>
+  <ul class="toc-list" id="tocList">
+    <li><a href="#top" class="active">核心结论（先说结果）</a></li>
+    <li><a href="#tree">01 先分 R 还是 D（决策树）</a></li>
+    <li><a href="#top-guide">02 只会 top 也能看懂 80%</a></li>
+    <li><a href="#case">03 Load 90 五步复盘</a></li>
+    <li><a href="#case-b" class="toc-sub">延伸：抖动 vs 周期性 OOM</a></li>
+    <li><a href="#commands">04 进阶排障命令速查</a></li>
+    <li><a href="#actions">05 止血与防复发建议</a></li>
+  </ul>
+</aside>
+</div>
+
 <script>
 (function() {
   const root = document.documentElement;
@@ -1536,6 +1633,25 @@ KiB Swap:        <span class="hl red" data-top="swap">0 total</span>,        0 f
       }
     });
   });
+  // Scroll-spy for TOC
+  const tocLinks = Array.from(document.querySelectorAll('#tocList a'));
+  const tocTargets = tocLinks
+    .map(a => ({ link: a, el: document.querySelector(a.getAttribute('href')) }))
+    .filter(item => item.el);
+
+  function updateTocActive() {
+    const offset = 110;
+    let current = tocTargets[0];
+    for (const item of tocTargets) {
+      if (item.el.getBoundingClientRect().top <= offset) {
+        current = item;
+      }
+    }
+    tocLinks.forEach(a => a.classList.remove('active'));
+    if (current) current.link.classList.add('active');
+  }
+  window.addEventListener('scroll', updateTocActive, { passive: true });
+  updateTocActive();
 })();
 </script>
 </body>
