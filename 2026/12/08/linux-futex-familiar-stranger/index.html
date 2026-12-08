@@ -520,9 +520,9 @@
       </p>
       <ul>
         <li>同样停在 <code>futex_wait</code> 且内核状态都是 <code>S</code>，怎么分清线程是在「抢不到锁」还是「线程池空闲干等」；</li>
-        <li><code>futex</code> 本身是个系统调用，那线程怎么做到无竞争时不进内核，内核又凭什么能读取甚至修改用户态内存；</li>
-        <li><code>futex</code> 是怎么发展出来的，为什么会有那么多看似古怪的 flag；</li>
-        <li>在 Go 代码里写 <code>mu.Lock()</code> 抢不到锁时，runtime 到底是不是直接调用了 <code>futex</code>。</li>
+        <li>只论互斥，用户态原子指令就能做锁，那为什么还需要陷入内核调用 <code>futex</code>，它的真正动机是什么；</li>
+        <li>业务代码调 <code>pthread_mutex_lock</code> 时，究竟是谁发起的 <code>SYS_futex</code>，内核又凭什么能读取甚至修改用户态内存；</li>
+        <li><code>futex</code> 是怎么发展出来的，以及 Go 代码里写 <code>mu.Lock()</code> 抢不到锁时，runtime 到底是不是直接调用了 <code>futex</code>。</li>
       </ul>
       <p>下面按这几个问题，结合 Linux 内核机制和本机 Go 1.26 的标准库源码逐一记下来。</p>
     </div>
@@ -539,10 +539,10 @@
         </p>
         <ul>
           <li>
-            <strong>抢锁（Lock Contention，真瓶颈）</strong>：线程 A 和线程 B 手上都有正在处理的业务请求，且需要修改同一块共享数据（例如某个 Tablet 元数据或缓存表）。线程 A 已经持锁，线程 B 调用 <code>pthread_mutex_lock(&amp;mtx)</code> 时在用户态发现锁被占用，只能调 <code>futex(FUTEX_WAIT)</code> 陷入内核挂起，直到线程 A 解锁唤醒它。线程 B 在这里多等 10 ms，请求的端到端延迟就实打实增加 10 ms。
+            <strong>抢锁（Lock Contention，真瓶颈）</strong>：线程 A 和线程 B 手上都有正在处理的业务请求，且需要修改同一块共享数据（例如某个 Tablet 元数据或缓存表）。线程 A 已经持锁，线程 B 的业务代码调用 <code>pthread_mutex_lock(&amp;mtx)</code> 后，<strong>库函数内部</strong>（如 glibc 的 <code>__lll_lock_wait</code>）在用户态检查锁字段发现已被占用，于是发起 <code>syscall(SYS_futex, ..., FUTEX_WAIT)</code> 让线程 B 陷入内核挂起，直到线程 A 解锁时由 <code>pthread_mutex_unlock</code> 内部将其唤醒。线程 B 在这里多等 10 ms，请求的端到端延迟就实打实增加 10 ms。
           </li>
           <li>
-            <strong>线程池干等（Idle Wait，正常空闲）</strong>：线程池提前创建了 100 个常驻 worker，但当前任务队列是空的（或者只有少数几个任务在跑）。其余空闲线程在主循环里执行 <code>pthread_cond_timedwait(&amp;cv, &amp;mtx, &amp;timeout)</code>，主动释放锁并调用 <code>futex(FUTEX_WAIT_BITSET)</code> 挂起，等待新任务入队或超时醒来再检查。它们没有承接任何请求，睡满 30 秒不增加任何业务延迟，却因为线程基数大，把整张火焰图几乎占满。
+            <strong>线程池干等（Idle Wait，正常空闲）</strong>：线程池提前创建了 100 个常驻 worker，但当前任务队列是空的（或者只有少数几个任务在跑）。其余空闲线程在主循环里调用 <code>pthread_cond_timedwait(&amp;cv, &amp;mtx, &amp;timeout)</code>，由<strong>库函数内部</strong>释放锁并发起 <code>futex(FUTEX_WAIT_BITSET)</code> 让当前线程挂起，等待新任务入队或超时醒来再检查。它们没有承接任何请求，睡满 30 秒不增加任何业务延迟，却因为线程基数大，把整张火焰图几乎占满。
           </li>
         </ul>
         <p>
@@ -587,16 +587,32 @@
     <!-- Section 02 -->
     <section id="sec-mechanism">
       <div class="measure">
-        <h2><span class="sec-idx">02</span>futex 的核心机制：0/1/2 三态与快慢路径</h2>
+        <h2><span class="sec-idx">02</span>为什么需要 futex：让出 CPU 与重新获得 CPU</h2>
         <p>
-          <code>futex</code> 全称 <strong>Fast Userspace Mutex</strong>（快速用户态互斥原语）。它要解决的权衡非常直接：如果每次加锁解锁都必须进内核，系统调用加上上下文切换在无竞争场景下开销太高；如果完全停留在用户态死循环自旋，一旦遇到长时间持锁，CPU 又会被白白烧光。
+          聊机制之前，必须先把 <code>futex</code>（<strong>Fast Userspace Mutex</strong>）的动机讲透，否则很容易产生一个疑问：<strong>只论「互斥」，纯用户态用一条 CPU 原子指令（<code>CAS</code>）就能写出自旋锁，那为什么还需要陷入内核？</strong>
         </p>
         <p>
-          <code>futex</code> 的拆分方式是把状态和等待队列分开：<strong>锁的状态是一个放在用户态内存里的 32 位整数 <code>uint32_t *uaddr</code></strong>，而<strong>等待队列由内核按 <code>uaddr</code> 哈希维护（<code>futex_hash_bucket</code>）</strong>。无竞争时全程用 CPU 原子指令操作 <code>*uaddr</code>，一次系统调用都不发；只有真正发生竞争时，才陷入内核把线程挂到等待队列上。
+          答案很直接：<strong>陷入内核根本不是为了「拿到一把内核锁」，而是为了解决「让出 CPU（休眠）」和「重新获得 CPU（被精准唤醒）」这两个问题。</strong>
         </p>
-        <h3>线程怎么判断当前有没有竞争？</h3>
         <p>
-          最容易理解的是 Ulrich Drepper 在 <em>Futexes Are Tricky</em> 中确立的三态互斥锁模型，把 <code>*uaddr</code> 的值定义成三个状态：
+          纯用户态锁在互斥语义上完全成立，但用户态代码（Ring 3）没有任何权限操作操作系统调度器——它既不能把自己从 CPU 的 <code>runqueue</code> 里摘掉、把状态改成 <code>S</code>（0% CPU 占用），也不能在别人解锁的那一刻把另一个休眠中的线程重新插回 <code>runqueue</code>。如果完全不进内核，抢不到锁的线程就只剩两条路：
+        </p>
+        <ul>
+          <li><strong>原地死循环自旋</strong>（<code>while (!CAS(&amp;lock, 0, 1)) {}</code>）：一旦持锁线程在临界区里做了磁盘/网络 IO，或者在核数紧张的机器上持锁线程自己被时间片抢占出去了，自旋线程就会 100% 空转占满 CPU，甚至反过来挤占持锁线程的时间片；</li>
+          <li><strong>自旋一会儿调 <code>nanosleep()</code> 或 <code>sched_yield()</code></strong>：这两个本身已经是系统调用了，而且它们不知道锁何时释放——睡短了反复空醒浪费上下文切换，睡长了白白拉长等待延迟。</li>
+        </ul>
+        <p>
+          而在 2002 年 <code>futex</code> 出现之前，Linux 提供的可休眠同步原语（例如 System V 信号量 <code>semop</code>）又把<strong>锁计数器本身放在了内核态</strong>，导致哪怕完全没有竞争，每次加锁解锁都必须进出一次内核。
+        </p>
+        <p>
+          <code>futex</code> 做的事情，正是把「互斥」和「调度」彻底解耦：<strong>把锁状态（一个 32 位整数 <code>uint32_t *uaddr</code>）留在用户态内存里</strong>，无竞争时就是纯用户态原子锁，0 次系统调用；<strong>只在抢不到锁需要让出 CPU、以及解锁后需要把等待者重新放回调度队列时</strong>，才由线程库（如 glibc <code>pthread_mutex_lock</code> 内部慢路径）或语言运行时（如 Go runtime）发起 <code>SYS_futex</code> 借用内核的等待队列（<code>futex_hash_bucket</code>）。
+        </p>
+        <div class="note-strip">
+          <strong>明确一下调用主语：</strong>业务代码通常不直接调用 <code>futex</code>。以 C/C++ 为例，整条调用链始终运行在当前线程的上下文中，但代码层级是：<code>业务代码 → pthread_mutex_lock(&amp;mtx) → 库函数内部慢路径（如 glibc __lll_lock_wait）→ syscall(SYS_futex, &amp;mtx.__data.__lock, ...)</code>。下文为行文简洁说「线程调用 <code>FUTEX_WAIT</code> / <code>FUTEX_WAKE</code>」，指的都是当前线程在执行锁库内部慢路径时发起的系统调用。
+        </div>
+        <h3>锁库怎么判断当前有没有竞争？（0/1/2 三态模型）</h3>
+        <p>
+          最容易理解的是 Ulrich Drepper 在 <em>Futexes Are Tricky</em> 中确立的三态互斥锁模型，把用户态 <code>*uaddr</code> 的值定义成三个状态：
         </p>
         <ul>
           <li><code>0</code>：未锁定；</li>
@@ -604,10 +620,10 @@
           <li><code>2</code>：已锁定，且<strong>至少有一个线程正在内核等待队列里休眠</strong>。</li>
         </ul>
         <p>
-          加锁时，线程在用户态执行一次原子比较并交换 <code>CAS(uaddr, 0 → 1)</code>。如果原值确实是 <code>0</code>，指令成功把状态改成 <code>1</code>，线程立刻拿锁返回，整个过程 0 次系统调用。如果 <code>CAS</code> 失败（说明原值已经是 <code>1</code> 或 <code>2</code>），就进入慢路径：先把 <code>*uaddr</code> 原子置为 <code>2</code>（标记「有人在等」），再发起 <code>futex(uaddr, FUTEX_WAIT, 2)</code> 进内核休眠。
+          加锁时，<code>pthread_mutex_lock</code> 内部先在用户态执行一次原子比较并交换 <code>CAS(uaddr, 0 → 1)</code>。如果原值确实是 <code>0</code>，指令成功把状态改成 <code>1</code>，库函数直接返回，整个过程 0 次系统调用。如果 <code>CAS</code> 失败（说明原值已经是 <code>1</code> 或 <code>2</code>），就进入慢路径：库函数先把 <code>*uaddr</code> 原子置为 <code>2</code>（标记「有人在等」），再发起 <code>syscall(SYS_futex, uaddr, FUTEX_WAIT, 2)</code> 让当前线程陷入内核并让出 CPU。
         </p>
         <p>
-          解锁时反过来：持锁线程原子递减（或交换为 <code>0</code>）。如果旧值是 <code>1</code>，说明自己持锁期间没有任何线程把它改成 <code>2</code>，直接返回即可，同样 0 次系统调用；只有旧值是 <code>2</code> 时，才说明内核队列里可能躺着等待者，此时再调 <code>futex(uaddr, FUTEX_WAKE, 1)</code> 进内核唤醒一个线程。
+          解锁时反过来：<code>pthread_mutex_unlock</code> 内部原子递减（或交换为 <code>0</code>）。如果旧值是 <code>1</code>，说明持锁期间没有任何线程把它改成 <code>2</code>，直接返回即可，同样 0 次系统调用；只有旧值是 <code>2</code> 时，才说明内核队列里可能躺着等待者，此时库函数再调 <code>syscall(SYS_futex, uaddr, FUTEX_WAKE, 1)</code>，让内核调度器唤醒一个线程重新竞争 CPU。
         </p>
       </div>
 
@@ -928,7 +944,7 @@ func futexsleep(addr *uint32, val uint32, ns int64) {
       <div class="measure">
         <h2><span class="sec-idx">06</span>小结与参考资料</h2>
         <p>
-          把「用户态 32 位状态字 + 内核哈希等待队列」这个分工理清楚之后，很多平时混在一起的现象就能对上号了：为什么无竞争加锁几乎零开销，为什么 <code>FUTEX_WAIT</code> 必须传一个期望值给内核复核，为什么同样是 <code>futex_wait</code> 在 C++ 可能是抢锁也可能是线程池空闲，而在 Go 里大片 <code>notesleep → futex_wait</code> 往往只是空闲 <code>M</code> 在休眠。本文没有展开 <code>FUTEX_LOCK_PI</code> 的实时优先级继承红黑树实现以及 <code>futex2</code> 的内核 ABI 细节，后续碰到相关排障再单独补记。
+          把「互斥靠用户态 32 位原子变量，让出 CPU 和重新获得 CPU 才借用内核等待队列」这个分工理清楚之后，很多平时混在一起的现象就能对上号了：为什么无竞争加锁几乎零开销，为什么 <code>FUTEX_WAIT</code> 必须传一个期望值给内核复核，为什么同样是 <code>futex_wait</code> 在 C++ 可能是抢锁也可能是线程池空闲，而在 Go 里大片 <code>notesleep → futex_wait</code> 往往只是空闲 <code>M</code> 在休眠。本文没有展开 <code>FUTEX_LOCK_PI</code> 的实时优先级继承红黑树实现以及 <code>futex2</code> 的内核 ABI 细节，后续碰到相关排障再单独补记。
         </p>
         <ul>
           <li><a href="/2026/12/08/linux-blk-mq-io-metrics/">Linux 块 IO 笔记：blk-mq 多队列、D 状态与 %util</a>（前一篇，关于 <code>D</code> 状态与 <code>blk_mq_get_tag</code>）</li>
@@ -956,7 +972,7 @@ func futexsleep(addr *uint32, val uint32, ns int64) {
     <ul id="tocList">
       <li><a href="#top">引子</a></li>
       <li><a href="#sec-flame">01 抢锁与线程池干等</a></li>
-      <li><a href="#sec-mechanism">02 0/1/2 三态与快慢路径</a></li>
+      <li><a href="#sec-mechanism">02 动机与 0/1/2 三态机制</a></li>
       <li><a href="#sec-three-q">03 三个基础问题</a></li>
       <li><a href="#sec-history">04 发展历史</a></li>
       <li><a href="#sec-go">05 Go runtime 的用法</a></li>
