@@ -489,7 +489,7 @@
         <li>Go 社区常用的 <code>github.com/dlclark/regexp2</code> 和标准库 <code>regexp</code> 是什么关系，遇到 RE2 不支持的 Grok 语法能不能删掉原子组或断言来迁就编译；</li>
         <li>同名捕获组在 Oniguruma、Go、Python、JS 里各自怎么处理，为什么 Go 的 <code>SubexpIndex</code> 会漏掉后续分支；</li>
         <li>不同引擎的单次匹配超时和外层 <code>context</code> 取消各自能做到哪一步；</li>
-        <li>「先试 RE2、编译失败再回落回溯引擎」这类分档做法，为什么对 <code>(?m)</code> 这类差异兜不住。</li>
+        <li>「先试 RE2、编译失败再回落回溯引擎」这类分档做法，为什么处理不了 <code>(?m)</code> 这类差异。</li>
       </ul>
       <p>下面按这几个问题，结合实测结果逐一记一下。</p>
     </header>
@@ -497,7 +497,7 @@
     <section id="sec-flags">
       <div class="measure">
         <h2><span class="sec-idx">01</span><code>(?m)</code>、<code>^</code>、<code>$</code> 与 <code>.</code> 的语义差异</h2>
-        <p><code>m</code>（multiline）和 <code>s</code>（dotall）之所以容易踩坑，是因为 Ruby / Oniguruma 对 <code>^</code>、<code>$</code> 默认行为的规定，和 Go、PCRE、Python、JavaScript 正好相反。</p>
+        <p><code>m</code>（multiline）和 <code>s</code>（dotall）容易写错，是因为 Ruby / Oniguruma 对 <code>^</code>、<code>$</code> 默认行为的规定，和 Go、PCRE、Python、JavaScript 正好相反。</p>
         <p>拿 <code>alpha\nbeta</code> 来说，字符串中间只有一个换行符。在 Go 标准库 <code>regexp</code>（以及 PCRE、Python、JavaScript）里，不带任何标志位时，<code>^</code> 只匹配整个字符串的开头，<code>$</code> 只匹配整个字符串的结尾。所以 <code>^beta$</code> 匹配 <code>alpha\nbeta</code> 返回 <code>false</code>；必须加上 <code>(?m)</code>（JS 里是 <code>/m</code>），<code>^</code> 和 <code>$</code> 才会按行生效，<code>^beta$</code> 才能命中第二行。</p>
         <p>Ruby 和 Logstash 反过来。在 Oniguruma / Joni 中，<strong><code>^</code> 和 <code>$</code> 默认就是逐行锚定的</strong>，不加任何标志位，<code>^beta$</code> 直接就能命中 <code>alpha\nbeta</code> 的第二行。如果要匹配整个字符串的绝对起止位置，Ruby 里一直用的是 <code>\A</code> 和 <code>\z</code>。</p>
         <p>因为 <code>^</code> 和 <code>$</code> 已经默认按行工作了，Ruby 把 <code>m</code> 标志位留给了另一个作用：<strong>让点号 <code>.</code> 匹配换行符 <code>\n</code></strong>。而在 Go、PCRE、Python 里，让 <code>.</code> 匹配换行的标志位是 <code>(?s)</code>；JavaScript（ES2018+）里是 <code>/s</code>。</p>
@@ -660,7 +660,7 @@
         <p>还有两个容易顺手写错的细节：</p>
         <ul>
           <li><strong>Python 的 <code>\Z</code> 与 <code>\z</code></strong>：Python 标准库 <code>re</code> 没有 <code>\z</code>，执行 <code>re.compile(r"\z")</code> 会直接报 <code>bad escape \z</code>。在 Ruby 或 PCRE 里，<code>\Z</code> 允许末尾紧跟一个 <code>\n</code>，<code>\z</code> 才严格锚定字符串末尾；Python <code>re</code> 里的 <code>\Z</code> 本身就严格匹配字符串末尾。</li>
-          <li><strong>不能靠简单字符串替换把 Ruby 正则转成 Go 正则</strong>：看起来好像只要在开头拼一个 <code>(?m)</code>、再把 <code>(?m)</code> 换成 <code>(?ms)</code> 就行，但实际会撞上一堆词法边界——字符类 <code>[...]</code> 里的字面字符、反斜杠转义、关闭标志位的 <code>(?-m)</code>、局部作用域分组 <code>(?m:...)</code>、注释分组 <code>(?#...)</code>，都必须做词法扫描跳过。而且即便把这两个 flag 改对了，两种引擎在更底层的语法和匹配模型上也不等价。</li>
+          <li><strong>不能靠简单字符串替换把 Ruby 正则转成 Go 正则</strong>：看起来好像只要在开头拼一个 <code>(?m)</code>、再把 <code>(?m)</code> 换成 <code>(?ms)</code> 就行，实际做起来有不少词法边界要避开：字符类 <code>[...]</code> 里的字面字符、反斜杠转义、关闭标志位的 <code>(?-m)</code>、局部作用域分组 <code>(?m:...)</code>、注释分组 <code>(?#...)</code>，都必须做词法扫描跳过。而且即便把这两个 flag 改对了，两种引擎在更底层的语法和匹配模型上也不等价。</li>
         </ul>
       </div>
     </section>
@@ -764,7 +764,7 @@
       <div class="measure">
         <p>实际用的时候有两点需要注意：</p>
         <ol>
-          <li><strong>线性时间不代表瞬间完成</strong>。Go 标准库 <code>regexp</code> 不会指数回溯，但如果单行输入有几十 MB，单次扫描依然会吃掉可观的 CPU；而且外层 <code>context.WithTimeout</code> 只能在两次匹配之间检查，没法在一次匹配跑到一半时打断它。</li>
+          <li><strong>线性时间不代表瞬间完成</strong>。Go 标准库 <code>regexp</code> 不会指数回溯，但如果单行输入有几十 MB，单次扫描依然会消耗不少 CPU；而且外层 <code>context.WithTimeout</code> 只能在两次匹配之间检查，没法在一次匹配跑到一半时打断它。</li>
           <li><strong>回溯引擎的超时不是精确的 CPU 预算</strong>。<code>regexp2</code> 的 <code>MatchTimeout</code> 等机制是在步进检查点轮询超时的，加上调度延迟，实际耗时通常会略高于配置值。监控和业务上要把「匹配超时」和「普通失配」分开标记（比如 Logstash 的 <code>_groktimeout</code>），不要把超时静默当成未命中。</li>
         </ol>
       </div>
@@ -839,7 +839,7 @@
             <span class="stage-badge" id="fbBadge">安全回落</span>
             <strong id="fbTitle">语法报错反而最安全：第一档拒编，明确交由第二档处理</strong>
           </div>
-          <div id="fbDesc">包含 <code>(?&lt;!...)</code> 或 <code>(?&gt;...)</code> 的模式会被 RE2 直接拒绝，编译期立刻回落到支持对应特性的回溯引擎，不会出现语义悄悄走样的问题。</div>
+          <div id="fbDesc">包含 <code>(?&lt;!...)</code> 或 <code>(?&gt;...)</code> 的模式会被 RE2 直接拒绝，编译期立刻回落到支持对应特性的回溯引擎，不会出现语义静默偏移。</div>
         </div>
       </div>
 
@@ -923,7 +923,7 @@
       active: [true, true, true, true],
       dotMatchesNl: true,
       resA: { text: '命中（③ → ④）', color: 'var(--green)' },
-      resB: { text: '命中（(?m) 让 . 吃掉 \\n）', color: 'var(--green)' },
+      resB: { text: '命中（(?m) 让 . 匹配 \\n）', color: 'var(--green)' },
       badge: 'Ruby / Logstash (?m)',
       badgeBg: 'var(--green-soft)', badgeColor: 'var(--green)',
       title: 'Ruby 的 (?m) 打开的是点号跨行（等价于其他语言的 ?s）',
@@ -946,7 +946,7 @@
       resB: { text: '失配（(?m) 不改变 . 的行为）', color: 'var(--red)' },
       badge: 'Go (RE2) (?m)',
       badgeBg: 'var(--red-soft)', badgeColor: 'var(--red)',
-      title: '最易踩坑点：Go 的 (?m) 只管 ^ / $，不管点号',
+      title: 'Go 的 (?m) 只改变 ^ / $，不改变点号',
       desc: '把 Ruby 风格的 <code>(?m)alpha.beta</code> 直接拿到 Go 里跑，Go 不会报错，<code>^</code> / <code>$</code> 也会按行工作，但 <code>.</code> 依然不匹配 <code>\\n</code>，结果静默失配。'
     },
     'go-ms': {
@@ -1046,7 +1046,7 @@
       badge: '安全回落',
       badgeBg: 'var(--green-soft)', badgeColor: 'var(--green)',
       title: '语法报错反而最安全：第一档拒编，明确交由第二档处理',
-      desc: '包含 <code>(?&lt;!...)</code> 或 <code>(?&gt;...)</code> 的模式会被 RE2 直接拒绝，编译期立刻回落到支持对应特性的回溯引擎，不会出现语义悄悄走样的问题。'
+      desc: '包含 <code>(?&lt;!...)</code> 或 <code>(?&gt;...)</code> 的模式会被 RE2 直接拒绝，编译期立刻回落到支持对应特性的回溯引擎，不会出现语义静默偏移。'
     },
     flags: {
       pat1: '(?m)alpha.beta / ^beta$',
