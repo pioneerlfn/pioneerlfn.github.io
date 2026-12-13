@@ -1,0 +1,1204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="description" content="从 alpha\nbeta 上 ^beta$ 和 (?m)alpha.beta 在 Ruby / Logstash 与 Go 里结果相反出发，整理 Oniguruma / Joni、Go regexp (RE2)、regexp2 以及 PCRE、Python、JS 在锚点标志位、回溯语法、同名捕获组、超时取消与编译期回落上的差异。" />
+<title>正则引擎笔记：Logstash / Ruby、Go 与多语言语义差异 | LFN</title>
+<link rel="icon" href="/favicon.ico" />
+<style>
+  :root {
+    --paper: #faf8f4;
+    --paper-elevated: #ffffff;
+    --paper-subtle: #f2efe9;
+    --paper-code: #1c1917;
+    --ink: #1c1917;
+    --ink-2: #44403c;
+    --ink-muted: #78716c;
+    --rule: rgba(28, 25, 23, 0.12);
+    --rule-strong: rgba(28, 25, 23, 0.22);
+
+    --blue: #1d4ed8;
+    --blue-soft: rgba(29, 78, 216, 0.08);
+    --amber: #b45309;
+    --amber-soft: rgba(180, 83, 9, 0.09);
+    --red: #be123c;
+    --red-soft: rgba(190, 18, 60, 0.08);
+    --green: #047857;
+    --green-soft: rgba(4, 120, 87, 0.08);
+
+    --svg-bg: #ffffff;
+    --svg-panel: #faf8f4;
+    --svg-cell: #f2efe9;
+
+    --serif: Georgia, "Songti SC", "STSong", "Noto Serif SC", "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  [data-theme="dark"] {
+    --paper: #121110;
+    --paper-elevated: #191816;
+    --paper-subtle: #22201d;
+    --paper-code: #0c0b0a;
+    --ink: #edeae4;
+    --ink-2: #c8c3ba;
+    --ink-muted: #8f8a82;
+    --rule: rgba(237, 234, 228, 0.11);
+    --rule-strong: rgba(237, 234, 228, 0.22);
+
+    --blue: #60a5fa;
+    --blue-soft: rgba(96, 165, 250, 0.13);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #fb7185;
+    --red-soft: rgba(251, 113, 133, 0.13);
+    --green: #34d399;
+    --green-soft: rgba(52, 211, 153, 0.13);
+
+    --svg-bg: #171614;
+    --svg-panel: #1f1d1a;
+    --svg-cell: #292622;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; overflow-x: clip; }
+  body {
+    margin: 0;
+    overflow-x: clip;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15.5px;
+    line-height: 1.82;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Minimal Masthead */
+  .masthead {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--paper) 92%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--rule);
+  }
+  .masthead-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand-row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-home {
+    font-family: var(--serif);
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    text-decoration: none;
+    padding-right: 12px;
+    border-right: 1px solid var(--rule-strong);
+  }
+  .brand-home:hover { color: var(--blue); }
+  .brand-section {
+    font-size: 13px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .theme-toggle {
+    border: 1px solid var(--rule-strong);
+    background: transparent;
+    color: var(--ink-2);
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .theme-toggle:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+
+  /* Editorial Two-Column Shell */
+  .shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 44px 24px 88px;
+    display: grid;
+    grid-template-columns: minmax(0, 880px) 200px;
+    gap: 48px;
+    align-items: start;
+  }
+  article { min-width: 0; }
+  .measure { max-width: 740px; width: 100%; }
+  .figure, .table-wrap, .cmd-block { max-width: 100%; }
+
+  /* Header */
+  .kicker {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--red);
+    margin-bottom: 12px;
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 34px;
+    line-height: 1.28;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    margin: 0 0 16px;
+    color: var(--ink);
+  }
+  .lead {
+    font-size: 16px;
+    line-height: 1.82;
+    color: var(--ink-2);
+    margin: 0 0 14px;
+  }
+
+  /* Sections */
+  section {
+    padding-top: 34px;
+    margin-top: 34px;
+    border-top: 1px solid var(--rule);
+    scroll-margin-top: 72px;
+  }
+  h2 {
+    font-family: var(--serif);
+    font-size: 23px;
+    line-height: 1.35;
+    margin: 0 0 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    color: var(--ink);
+  }
+  .sec-idx {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  h3 {
+    font-size: 16.5px;
+    line-height: 1.45;
+    margin: 26px 0 10px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  p { margin: 0 0 14px; color: var(--ink-2); }
+  ul, ol { margin: 0 0 16px; padding-left: 20px; color: var(--ink-2); }
+  li { margin-bottom: 7px; }
+  strong { color: var(--ink); }
+  .measure a {
+    color: var(--blue);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--blue) 42%, transparent);
+  }
+  .measure a:hover { text-decoration-color: var(--blue); }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.87em;
+    background: var(--paper-subtle);
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    color: var(--ink);
+  }
+
+  /* Callout note */
+  .note-strip {
+    border-left: 3px solid var(--blue);
+    padding: 4px 0 4px 18px;
+    margin: 20px 0 22px;
+    color: var(--ink-2);
+    font-size: 14.5px;
+  }
+  .note-strip.warn { border-left-color: var(--amber); }
+  .note-strip strong { color: var(--ink); }
+
+  /* Schematic Figure Frame */
+  .figure {
+    margin: 24px 0 28px;
+    background: var(--svg-bg);
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .figure-bar {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--paper-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .figure-caption-top {
+    font-family: var(--mono);
+    font-weight: 700;
+    color: var(--ink);
+    font-size: 12px;
+  }
+  .stage-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .stage-btn {
+    border: 1px solid var(--rule-strong);
+    background: var(--paper-elevated);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+  .stage-btn:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+  .stage-btn.is-active {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #ffffff;
+  }
+  [data-theme="dark"] .stage-btn.is-active {
+    color: #0c0b0a;
+  }
+  .figure-body {
+    padding: 16px;
+    overflow-x: auto;
+  }
+  .figure-body svg {
+    display: block;
+    width: 100%;
+    min-width: 680px;
+    height: auto;
+  }
+  .stage-explain {
+    padding: 12px 16px;
+    border-top: 1px solid var(--rule);
+    background: var(--paper-subtle);
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: var(--ink-2);
+  }
+  .stage-explain-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .stage-badge {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+  .figure-foot {
+    padding: 9px 16px;
+    border-top: 1px solid var(--rule);
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    background: var(--paper-subtle);
+  }
+
+  /* Tables (booktabs) */
+  .table-wrap {
+    overflow-x: auto;
+    margin: 18px 0 24px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    border-top: 1.5px solid var(--ink);
+    border-bottom: 1.5px solid var(--ink);
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  th {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Code blocks */
+  .cmd-block {
+    margin: 14px 0 18px;
+    border-radius: 8px;
+    background: var(--paper-code);
+    color: #e7e5e4;
+    overflow: hidden;
+  }
+  .cmd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.09);
+    font-size: 12px;
+    color: #a8a29e;
+    font-family: var(--mono);
+  }
+  .copy-btn {
+    border: 1px solid rgba(255,255,255,0.2);
+    background: transparent;
+    color: #e7e5e4;
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: rgba(255,255,255,0.1); }
+  .cmd-block pre {
+    margin: 0;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.62;
+  }
+  .cmd-block code {
+    background: transparent;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+  }
+
+  /* Sticky TOC */
+  .toc {
+    position: sticky;
+    top: 76px;
+    padding-left: 14px;
+    border-left: 1px solid var(--rule);
+  }
+  .toc-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 10px;
+  }
+  .toc ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .toc li { margin-bottom: 6px; }
+  .toc a {
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    text-decoration: none;
+    line-height: 1.45;
+    display: block;
+    transition: color 0.15s;
+  }
+  .toc a:hover, .toc a.active {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* Footer Nav */
+  .post-footer {
+    margin-top: 48px;
+    padding-top: 22px;
+    border-top: 1px solid var(--rule-strong);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+    color: var(--ink-muted);
+  }
+  .post-footer a {
+    color: var(--ink-2);
+    text-decoration: none;
+  }
+  .post-footer a:hover { color: var(--blue); }
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  @media (max-width: 980px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 28px 18px 64px;
+    }
+    .toc { display: none; }
+    h1 { font-size: 28px; }
+    h2 { font-size: 21px; }
+  }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand-row">
+      <a class="brand-home" href="/">LFN</a>
+      <span class="brand-section">正则表达式 · Logstash / Ruby 与 Go 引擎差异</span>
+    </div>
+    <button class="theme-toggle" id="themeToggle" type="button">深色模式</button>
+  </div>
+</header>
+
+<div class="shell">
+  <article>
+    <header class="measure">
+      <div class="kicker">2026-12-13 · Regex Engines &amp; Go</div>
+      <h1>正则引擎笔记：Logstash / Ruby、Go 与多语言语义差异</h1>
+      <p class="lead">拿一段包含换行的文本 <code>alpha\nbeta</code> 去跑两条很普通的正则：<code>^beta$</code> 和 <code>(?m)alpha.beta</code>。在 Ruby 和 Logstash 里，这两条都能命中；直接搬到 Go 标准库 <code>regexp</code> 里，编译完全不报错，运行结果却全是 <code>false</code>。</p>
+      <p>平时写正则容易觉得「各家语法差不多，顶多 Go 不支持反向引用和零宽断言，不支持就编译报错」。真要把 Logstash（底层是 JRuby / Joni，即 Oniguruma 的 Java 移植版）或 Ruby 里的规则搬到 Go、Python、JavaScript 时，好几个容易含糊的细节都出在编译通过之后：</p>
+      <ul>
+        <li>同样写 <code>(?m)</code>、<code>^</code>、<code>$</code> 和 <code>.</code>，Ruby / Logstash 与 Go、PCRE、Python、JS 到底差在哪；</li>
+        <li>Go 社区常用的 <code>github.com/dlclark/regexp2</code> 和标准库 <code>regexp</code> 是什么关系，遇到 RE2 不支持的 Grok 语法能不能删掉原子组或断言来迁就编译；</li>
+        <li>同名捕获组在 Oniguruma、Go、Python、JS 里各自怎么处理，为什么 Go 的 <code>SubexpIndex</code> 会漏掉后续分支；</li>
+        <li>不同引擎的单次匹配超时和外层 <code>context</code> 取消各自能做到哪一步；</li>
+        <li>「先试 RE2、编译失败再回落回溯引擎」这类分档做法，为什么对 <code>(?m)</code> 这类差异兜不住。</li>
+      </ul>
+      <p>下面按这几个问题，结合实测结果逐一记一下。</p>
+    </header>
+
+    <section id="sec-flags">
+      <div class="measure">
+        <h2><span class="sec-idx">01</span><code>(?m)</code>、<code>^</code>、<code>$</code> 与 <code>.</code> 的语义差异</h2>
+        <p><code>m</code>（multiline）和 <code>s</code>（dotall）之所以容易踩坑，是因为 Ruby / Oniguruma 对 <code>^</code>、<code>$</code> 默认行为的规定，和 Go、PCRE、Python、JavaScript 正好相反。</p>
+        <p>拿 <code>alpha\nbeta</code> 来说，字符串中间只有一个换行符。在 Go 标准库 <code>regexp</code>（以及 PCRE、Python、JavaScript）里，不带任何标志位时，<code>^</code> 只匹配整个字符串的开头，<code>$</code> 只匹配整个字符串的结尾。所以 <code>^beta$</code> 匹配 <code>alpha\nbeta</code> 返回 <code>false</code>；必须加上 <code>(?m)</code>（JS 里是 <code>/m</code>），<code>^</code> 和 <code>$</code> 才会按行生效，<code>^beta$</code> 才能命中第二行。</p>
+        <p>Ruby 和 Logstash 反过来。在 Oniguruma / Joni 中，<strong><code>^</code> 和 <code>$</code> 默认就是逐行锚定的</strong>，不加任何标志位，<code>^beta$</code> 直接就能命中 <code>alpha\nbeta</code> 的第二行。如果要匹配整个字符串的绝对起止位置，Ruby 里一直用的是 <code>\A</code> 和 <code>\z</code>。</p>
+        <p>因为 <code>^</code> 和 <code>$</code> 已经默认按行工作了，Ruby 把 <code>m</code> 标志位留给了另一个作用：<strong>让点号 <code>.</code> 匹配换行符 <code>\n</code></strong>。而在 Go、PCRE、Python 里，让 <code>.</code> 匹配换行的标志位是 <code>(?s)</code>；JavaScript（ES2018+）里是 <code>/s</code>。</p>
+      </div>
+
+      <div class="figure">
+        <div class="figure-bar">
+          <span class="figure-caption-top">图 1 · 文本 alpha\nbeta 的锚点位置与点号跨行对比</span>
+          <div class="stage-tabs" id="anchorTabs">
+            <button class="stage-btn is-active" type="button" data-mode="ruby-default">Ruby / Logstash 默认</button>
+            <button class="stage-btn" type="button" data-mode="ruby-m">Ruby / Logstash (?m)</button>
+            <button class="stage-btn" type="button" data-mode="go-default">Go (RE2) 默认</button>
+            <button class="stage-btn" type="button" data-mode="go-m">Go (RE2) (?m)</button>
+            <button class="stage-btn" type="button" data-mode="go-ms">Go (RE2) (?ms)</button>
+          </div>
+        </div>
+        <div class="figure-body">
+          <svg viewBox="0 0 820 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="alpha\nbeta 锚点位置与点号跨行示意">
+            <rect x="0" y="0" width="820" height="230" fill="var(--svg-bg)" />
+
+            <!-- Character Tape -->
+            <text x="28" y="34" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--ink-muted)">输入字符串（共 10 个字符，含 1 个换行符 \n）：</text>
+
+            <!-- Anchor 1 -->
+            <g id="anc1">
+              <circle cx="52" cy="86" r="14" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.6" />
+              <text x="52" y="90" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="12" font-weight="700" fill="var(--blue)">①</text>
+              <text id="anc1Lbl" x="52" y="62" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--blue)">^</text>
+            </g>
+
+            <!-- alpha boxes -->
+            <g font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="15" font-weight="700" fill="var(--ink)">
+              <rect x="78" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="100" y="91" text-anchor="middle">a</text>
+              <rect x="128" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="150" y="91" text-anchor="middle">l</text>
+              <rect x="178" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="200" y="91" text-anchor="middle">p</text>
+              <rect x="228" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="250" y="91" text-anchor="middle">h</text>
+              <rect x="278" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="300" y="91" text-anchor="middle">a</text>
+            </g>
+
+            <!-- Anchor 2 -->
+            <g id="anc2">
+              <circle cx="348" cy="86" r="14" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.6" />
+              <text x="348" y="90" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="12" font-weight="700" fill="var(--blue)">②</text>
+              <text id="anc2Lbl" x="348" y="62" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--blue)">$</text>
+            </g>
+
+            <!-- \n box -->
+            <g id="nlBox">
+              <rect id="nlRect" x="374" y="64" width="72" height="44" rx="6" fill="var(--red-soft)" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="4 3" />
+              <text id="nlText" x="410" y="91" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="14" font-weight="700" fill="var(--red)">\n</text>
+              <text id="nlDotLbl" x="410" y="128" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--red)">. 不匹配 \n</text>
+            </g>
+
+            <!-- Anchor 3 -->
+            <g id="anc3">
+              <circle cx="472" cy="86" r="14" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.6" />
+              <text x="472" y="90" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="12" font-weight="700" fill="var(--blue)">③</text>
+              <text id="anc3Lbl" x="472" y="62" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--blue)">^</text>
+            </g>
+
+            <!-- beta boxes -->
+            <g font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="15" font-weight="700" fill="var(--ink)">
+              <rect x="498" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="520" y="91" text-anchor="middle">b</text>
+              <rect x="548" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="570" y="91" text-anchor="middle">e</text>
+              <rect x="598" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="620" y="91" text-anchor="middle">t</text>
+              <rect x="648" y="64" width="44" height="44" rx="6" fill="var(--svg-cell)" stroke="var(--rule-strong)" />
+              <text x="670" y="91" text-anchor="middle">a</text>
+            </g>
+
+            <!-- Anchor 4 -->
+            <g id="anc4">
+              <circle cx="718" cy="86" r="14" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.6" />
+              <text x="718" y="90" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="12" font-weight="700" fill="var(--blue)">④</text>
+              <text id="anc4Lbl" x="718" y="62" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--blue)">$</text>
+            </g>
+
+            <!-- Result Pills -->
+            <rect x="28" y="152" width="370" height="58" rx="8" fill="var(--svg-panel)" stroke="var(--rule-strong)" />
+            <text x="44" y="174" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" fill="var(--ink-muted)">表达式 A：^beta$</text>
+            <text id="resA" x="44" y="196" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="13" font-weight="700" fill="var(--green)">命中（③ → ④）</text>
+
+            <rect x="422" y="152" width="370" height="58" rx="8" fill="var(--svg-panel)" stroke="var(--rule-strong)" />
+            <text x="438" y="174" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" fill="var(--ink-muted)">表达式 B：alpha.beta（按当前模式）</text>
+            <text id="resB" x="438" y="196" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="13" font-weight="700" fill="var(--red)">失配（. 在 \n 处阻断）</text>
+          </svg>
+        </div>
+        <div class="stage-explain">
+          <div class="stage-explain-head">
+            <span class="stage-badge" id="anchorBadge">Ruby / Logstash 默认</span>
+            <strong id="anchorTitle">^ 与 $ 默认逐行生效，. 默认不跨换行</strong>
+          </div>
+          <div id="anchorDesc">在 Ruby（Oniguruma）和 Logstash（Joni）里，不需要任何标志位，<code>^</code> 就同时认 ① 和 ③，<code>$</code> 同时认 ② 和 ④，所以 <code>^beta$</code> 直接命中第二行；但点号 <code>.</code> 依然不匹配 <code>\n</code>。</div>
+        </div>
+      </div>
+
+      <div class="measure">
+        <p>几种常见语言和引擎在这组语义上的对照：</p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>语言 / 引擎</th>
+              <th><code>^</code> / <code>$</code> 默认语义</th>
+              <th>让 <code>^</code> / <code>$</code> 逐行匹配</th>
+              <th>让 <code>.</code> 匹配 <code>\n</code></th>
+              <th>整串绝对起止锚点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Ruby (Oniguruma) / Logstash (Joni)</td>
+              <td>逐行</td>
+              <td>默认即逐行</td>
+              <td><code>(?m)</code> / <code>/m</code></td>
+              <td><code>\A</code> / <code>\z</code></td>
+            </tr>
+            <tr>
+              <td>Go <code>regexp</code> (RE2)</td>
+              <td>整串</td>
+              <td><code>(?m)</code></td>
+              <td><code>(?s)</code></td>
+              <td><code>\A</code> / <code>\z</code></td>
+            </tr>
+            <tr>
+              <td>PCRE / PCRE2</td>
+              <td>整串</td>
+              <td><code>(?m)</code></td>
+              <td><code>(?s)</code></td>
+              <td><code>\A</code> / <code>\z</code></td>
+            </tr>
+            <tr>
+              <td>Python <code>re</code></td>
+              <td>整串</td>
+              <td><code>(?m)</code> / <code>re.M</code></td>
+              <td><code>(?s)</code> / <code>re.S</code></td>
+              <td><code>\A</code> / <code>\Z</code>（不支持 <code>\z</code>）</td>
+            </tr>
+            <tr>
+              <td>JavaScript</td>
+              <td>整串</td>
+              <td><code>/m</code></td>
+              <td><code>/s</code>（ES2018+）</td>
+              <td>默认 <code>^</code> / <code>$</code>（无 <code>\A</code>/<code>\z</code>）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="measure">
+        <p>还有两个容易顺手写错的细节：</p>
+        <ul>
+          <li><strong>Python 的 <code>\Z</code> 与 <code>\z</code></strong>：Python 标准库 <code>re</code> 没有 <code>\z</code>，执行 <code>re.compile(r"\z")</code> 会直接报 <code>bad escape \z</code>。在 Ruby 或 PCRE 里，<code>\Z</code> 允许末尾紧跟一个 <code>\n</code>，<code>\z</code> 才严格锚定字符串末尾；Python <code>re</code> 里的 <code>\Z</code> 本身就严格匹配字符串末尾。</li>
+          <li><strong>不能靠简单字符串替换把 Ruby 正则转成 Go 正则</strong>：看起来好像只要在开头拼一个 <code>(?m)</code>、再把 <code>(?m)</code> 换成 <code>(?ms)</code> 就行，但实际会撞上一堆词法边界——字符类 <code>[...]</code> 里的字面字符、反斜杠转义、关闭标志位的 <code>(?-m)</code>、局部作用域分组 <code>(?m:...)</code>、注释分组 <code>(?#...)</code>，都必须做词法扫描跳过。而且即便把这两个 flag 改对了，两种引擎在更底层的语法和匹配模型上也不等价。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="sec-automata">
+      <div class="measure">
+        <h2><span class="sec-idx">02</span>有限自动机与回溯引擎：语法边界和降级改写</h2>
+        <p>按底层执行模型，主流正则引擎可以分成两类：</p>
+        <ul>
+          <li><strong>有限自动机（NFA/DFA 线性时间流派）</strong>：代表是 Google RE2、Go 标准库 <code>regexp</code>、Rust 的 <code>regex</code> crate。它们保证匹配耗时随输入长度线性增长（<code>O(n)</code>），避免灾难性回溯（ReDoS）。代价是刻意不支持破坏线性时间复杂度的语法：反向引用（<code>\1</code>）、前后瞻断言（<code>(?=...)</code>、<code>(?!...)</code>、<code>(?&lt;=...)</code>、<code>(?&lt;!...)</code>）、原子组（<code>(?&gt;...)</code>）和占有量词（<code>++</code>、<code>*+</code>）。</li>
+          <li><strong>回溯引擎（Backtracking NFA）</strong>：代表是 Oniguruma / Joni（Ruby、Logstash）、PCRE / PCRE2、Python <code>re</code>、Java <code>java.util.regex</code>、.NET <code>Regex</code>，以及 Go 生态里常用来补齐语法的 <code>github.com/dlclark/regexp2</code>（.NET 正则引擎的 Go 移植版）。它们支持上述语法，但在特定模式叠加异常输入时可能触发指数级回溯。</li>
+        </ul>
+
+        <div class="note-strip">
+          <strong>注意区分：</strong><code>github.com/dlclark/regexp2</code> 不是 Go 标准库 <code>regexp</code>（RE2）的升级版或功能超集。标准库走的是 RE2 路线的有限自动机，<code>regexp2</code> 走的是 .NET 路线的回溯引擎，换来零宽断言和反向引用的同时，也重新引入了回溯风险，且部分边界语义遵循 .NET 规范。
+        </div>
+
+        <p>Logstash 官方 Grok 字典（<code>logstash-patterns-core</code>）里的基础十进制数字模式 <code>BASE10NUM</code> 就是一个现成的例子：</p>
+      </div>
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span>logstash-patterns-core · BASE10NUM</span>
+          <button class="copy-btn" type="button" data-copy="(?&lt;![0-9.+-])(?&gt;[+-]?(?:(?:[0-9]+(?:\.[0-9]+)?)|(?:\.[0-9]+)))">复制</button>
+        </div>
+        <pre><code>(?&lt;![0-9.+-])(?&gt;[+-]?(?:(?:[0-9]+(?:\.[0-9]+)?)|(?:\.[0-9]+)))</code></pre>
+      </div>
+
+      <div class="measure">
+        <p>它同时用到了反向否定断言 <code>(?&lt;!...)</code> 和原子组 <code>(?&gt;...)</code>：前者防止把版本号（如 <code>1.2.3</code>）或带符号片段从中间截断误判成独立数字；后者锁住已经匹配的数字部分，防止引擎在后续失配时回溯拆半。</p>
+        <p>把它直接交给 Go 标准库 <code>regexp.Compile</code> 会编译失败。这时候不能为了通过编译，机械地把 <code>(?&lt;!...)</code> 删掉或者把 <code>(?&gt;...)</code> 改成普通非捕获组 <code>(?:...)</code>——编译是过了，但匹配边界和回溯行为已经变了，遇到带符号或连续标点的文本会静默提错值。要么交给支持对应语法的引擎执行，要么理清边界后重写并用边界样例双向对拍。</p>
+      </div>
+    </section>
+
+    <section id="sec-groups">
+      <div class="measure">
+        <h2><span class="sec-idx">03</span>命名捕获组与同名分支</h2>
+        <p>写正则提取代码时，常会默认两件事：从左到右数左括号就能算出组号，以及一个组名只对应一个编号。遇到 Logstash Grok 或多分支正则，这两个假设都不一定成立。</p>
+        <p>Oniguruma（Ruby / Logstash）和 PCRE 允许在不同分支里使用相同的捕获组名：</p>
+      </div>
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span>同名捕获组示例</span>
+          <button class="copy-btn" type="button" data-copy="(?&lt;id&gt;\d+)|(?&lt;id&gt;[a-z]+)">复制</button>
+        </div>
+        <pre><code>(?&lt;id&gt;\d+)|(?&lt;id&gt;[a-z]+)</code></pre>
+      </div>
+
+      <div class="measure">
+        <p>Grok 模式经常由多个子模式拼出来，不同格式的分支把结果写到同一个字段名很常见。各家语言对同名捕获组的处理差得比较远：</p>
+        <ul>
+          <li><strong>Oniguruma / Ruby</strong>：原生支持同名捕获组，引擎内部维护的是「组名 → 多个组号列表」的映射（C API 为 <code>onig_name_to_group_numbers</code>）。取值时需要向引擎查询映射并看哪一个组号参与了本次匹配，不能按括号出现顺序手算。</li>
+          <li><strong>Go 标准库 <code>regexp</code></strong>：Go 1.22 起同时支持 <code>(?P&lt;name&gt;...)</code> 和 <code>(?&lt;name&gt;...)</code> 两种命名写法，也允许同名捕获组编译通过。但 <code>SubexpNames()</code> 返回的是带重复名称的切片（<code>["", "id", "id"]</code>），而 <code>SubexpIndex("id")</code> <strong>只返回第一个出现的索引 <code>1</code></strong>。拿 <code>"abc"</code> 去匹配时，实际命中的是索引 <code>2</code>；代码如果直接用 <code>SubexpIndex("id")</code> 取值，会拿到空字符串且不报错。</li>
+          <li><strong>Python <code>re</code></strong>：禁止同名捕获组，编译直接报 <code>re.error: redefinition of group name</code>。</li>
+          <li><strong>JavaScript</strong>：早期标准禁止同名捕获组；ES2025（Duplicate Named Capturing Groups）起才允许在不同 <code>|</code> 分支中复用同名捕获组。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="sec-timeout">
+      <div class="measure">
+        <h2><span class="sec-idx">04</span>超时、取消与熔断</h2>
+        <p>当正则面对不可控的外部文本、单条匹配耗时过长时，几个引擎的收口方式也不一样：</p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>引擎</th>
+              <th>单次匹配如何收口</th>
+              <th>能否被外层 <code>context</code> 中途中止</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Go 标准库 <code>regexp</code></td>
+              <td>无超时参数；依赖线性时间算法避免指数回溯</td>
+              <td>不能。单次匹配开始后，无法在匹配中途响应取消</td>
+            </tr>
+            <tr>
+              <td>Go <code>regexp2</code>（.NET 风格）</td>
+              <td>支持 <code>MatchTimeout</code>，超时返回超时错误</td>
+              <td>依赖引擎内部在步进检查点轮询超时</td>
+            </tr>
+            <tr>
+              <td>Oniguruma（C 库）</td>
+              <td>通过重试上限（<code>retry_limit_in_match</code>）与栈深上限放弃</td>
+              <td>外层语言的 <code>context</code> 无法直接打断已进入 C 函数的单次匹配</td>
+            </tr>
+            <tr>
+              <td>Logstash Grok（Joni）</td>
+              <td>支持 <code>timeout_millis</code>（默认 30000ms），超时打上 <code>_groktimeout</code> 标签</td>
+              <td>由 JVM 侧超时机制在规则层面收口，与普通失配区分</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="measure">
+        <p>实际用的时候有两点需要注意：</p>
+        <ol>
+          <li><strong>线性时间不代表瞬间完成</strong>。Go 标准库 <code>regexp</code> 不会指数回溯，但如果单行输入有几十 MB，单次扫描依然会吃掉可观的 CPU；而且外层 <code>context.WithTimeout</code> 只能在两次匹配之间检查，没法在一次匹配跑到一半时打断它。</li>
+          <li><strong>回溯引擎的超时不是精确的 CPU 预算</strong>。<code>regexp2</code> 的 <code>MatchTimeout</code> 等机制是在步进检查点轮询超时的，加上调度延迟，实际耗时通常会略高于配置值。监控和业务上要把「匹配超时」和「普通失配」分开标记（比如 Logstash 的 <code>_groktimeout</code>），不要把超时静默当成未命中。</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="sec-fallback">
+      <div class="measure">
+        <h2><span class="sec-idx">05</span>多引擎编译期回落的边界</h2>
+        <p>不少日志处理或规则系统会做分档回落：先拿 RE2（如 Go 标准库）编译，失败了再回落到回溯引擎（如 <code>regexp2</code>）或原生绑定（如 <code>libonig</code>）。</p>
+        <p>这类做法有一个前提容易被忽略：<strong>回落只发生在编译期，不发生在匹配期</strong>。只要第一档引擎接受了这条正则的语法，后续数据就固定走这一档，不会因为某条输入失配再切到下一档重试。</p>
+      </div>
+
+      <div class="figure">
+        <div class="figure-bar">
+          <span class="figure-caption-top">图 2 · 编译期分档回落路径示意</span>
+          <div class="stage-tabs" id="fbTabs">
+            <button class="stage-btn is-active" type="button" data-case="base10">案例 A：BASE10NUM（拒编回落）</button>
+            <button class="stage-btn" type="button" data-case="flags">案例 B：Ruby (?m)（静默偏移）</button>
+            <button class="stage-btn" type="button" data-case="dup">案例 C：同名捕获组（静默丢值）</button>
+          </div>
+        </div>
+        <div class="figure-body">
+          <svg viewBox="0 0 820 238" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="编译期分档回落与静默偏移路径图">
+            <defs>
+              <marker id="arrInk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-muted)" />
+              </marker>
+              <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--green)" />
+              </marker>
+              <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--amber)" />
+              </marker>
+              <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--red)" />
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="820" height="238" fill="var(--svg-bg)" />
+
+            <!-- Node 1: Input Pattern -->
+            <rect x="24" y="76" width="210" height="82" rx="8" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.5" />
+            <text x="38" y="99" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--ink-muted)">输入正则（编译期）</text>
+            <text id="fbPat1" x="38" y="122" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="12" font-weight="700" fill="var(--ink)">(?&lt;![0-9.+-])(?&gt;...)</text>
+            <text id="fbPat2" x="38" y="143" font-family="sans-serif" font-size="11.5" fill="var(--ink-muted)">含反向否定断言与原子组</text>
+
+            <!-- Arrow 1 -> 2 -->
+            <line x1="234" y1="117" x2="294" y2="117" stroke="var(--ink-muted)" stroke-width="1.6" marker-end="url(#arrInk)" />
+
+            <!-- Node 2: RE2 Gate -->
+            <rect id="fbGateBox" x="296" y="70" width="206" height="94" rx="8" fill="var(--svg-panel)" stroke="var(--amber)" stroke-width="1.8" />
+            <text x="310" y="94" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--ink-muted)">第一档：Go regexp (RE2)</text>
+            <text id="fbGateRes" x="310" y="119" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="13" font-weight="700" fill="var(--amber)">编译拒绝（语法不支持）</text>
+            <text id="fbGateSub" x="310" y="142" font-family="sans-serif" font-size="11.5" fill="var(--ink-2)">触发编译期回落</text>
+
+            <!-- Upper path: Direct Run in RE2 -->
+            <path id="fbPathTop" d="M 502 96 L 568 60" fill="none" stroke="var(--rule-strong)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrInk)" />
+            <rect id="fbTopBox" x="572" y="24" width="224" height="78" rx="8" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.4" />
+            <text x="586" y="47" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--ink-muted)">直接由 RE2 运行</text>
+            <text id="fbTopMain" x="586" y="69" font-family="sans-serif" font-size="12.5" font-weight="700" fill="var(--ink-muted)">未走此路径</text>
+            <text id="fbTopSub" x="586" y="89" font-family="sans-serif" font-size="11.5" fill="var(--ink-muted)">不会因运行期失配再回落</text>
+
+            <!-- Lower path: Fallback Engine -->
+            <path id="fbPathBot" d="M 502 138 L 568 174" fill="none" stroke="var(--green)" stroke-width="2" marker-end="url(#arrGreen)" />
+            <rect id="fbBotBox" x="572" y="136" width="224" height="78" rx="8" fill="var(--svg-panel)" stroke="var(--green)" stroke-width="1.8" />
+            <text x="586" y="159" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--ink-muted)">第二档：回溯引擎 / Oniguruma</text>
+            <text id="fbBotMain" x="586" y="181" font-family="sans-serif" font-size="12.5" font-weight="700" fill="var(--green)">编译通过，语义完整保留</text>
+            <text id="fbBotSub" x="586" y="201" font-family="sans-serif" font-size="11.5" fill="var(--ink-2)">需配套超时或重试上限保护</text>
+          </svg>
+        </div>
+        <div class="stage-explain">
+          <div class="stage-explain-head">
+            <span class="stage-badge" id="fbBadge">安全回落</span>
+            <strong id="fbTitle">语法报错反而最安全：第一档拒编，明确交由第二档处理</strong>
+          </div>
+          <div id="fbDesc">包含 <code>(?&lt;!...)</code> 或 <code>(?&gt;...)</code> 的模式会被 RE2 直接拒绝，编译期立刻回落到支持对应特性的回溯引擎，不会出现语义悄悄走样的问题。</div>
+        </div>
+      </div>
+
+      <div class="measure">
+        <p>所以如果系统里同时存在 Go/RE2 规则和 Logstash/Ruby 配置，最好在编译入口就把方言拆开，不要混进同一个默认编译函数里自动适配。</p>
+      </div>
+    </section>
+
+    <section id="sec-checklist">
+      <div class="measure">
+        <h2><span class="sec-idx">06</span>迁移前核对清单</h2>
+        <ol>
+          <li><strong>补多行样例</strong>：包含 <code>^</code>、<code>$</code>、<code>.</code> 或 <code>(?m)</code> / <code>(?s)</code> 的正则，至少用两行文本（如 <code>alpha\nbeta</code>）测一遍行首行尾与点号跨行。</li>
+          <li><strong>不删语法糖凑编译</strong>：遇到 RE2 拒编的 <code>(?&gt;...)</code>、<code>(?&lt;!...)</code>、反向引用，不要直接删掉凑合过编译；要么换支持的引擎，要么重写后用边界语料双向对拍。</li>
+          <li><strong>排查同名捕获组</strong>：Go 里遇到多分支同名捕获组，不要用 <code>SubexpIndex(name)</code>，改为遍历 <code>SubexpNames()</code> 收集全部同名下标并取偏移非 <code>-1</code> 的那组。</li>
+          <li><strong>区分失配与超时</strong>：接回溯引擎或 C 绑定时显式配置超时或重试上限，并把超时放弃和正常未命中分开统计。</li>
+          <li><strong>入口先限长度</strong>：无论底层是不是线性时间引擎，对异常超长单行文本先做长度上限或截断保护。</li>
+        </ol>
+      </div>
+    </section>
+
+    <footer class="post-footer">
+      <span>2026-12-13 · 正则引擎语义对照笔记</span>
+      <div class="footer-links">
+        <a href="/">← 返回首页</a>
+        <a href="/archives/">归档</a>
+        <a href="/tags/Go/">标签：Go</a>
+      </div>
+    </footer>
+  </article>
+
+  <aside class="toc" aria-label="目录">
+    <div class="toc-label">Contents</div>
+    <ul id="tocList">
+      <li><a href="#sec-flags">01 (?m)、^、$ 与 . 差异</a></li>
+      <li><a href="#sec-automata">02 自动机与回溯边界</a></li>
+      <li><a href="#sec-groups">03 命名捕获组与同名分支</a></li>
+      <li><a href="#sec-timeout">04 超时、取消与熔断</a></li>
+      <li><a href="#sec-fallback">05 编译期分档回落边界</a></li>
+      <li><a href="#sec-checklist">06 迁移前核对清单</a></li>
+    </ul>
+  </aside>
+</div>
+
+<script>
+(function() {
+  // Theme toggle
+  const root = document.documentElement;
+  const toggleBtn = document.getElementById('themeToggle');
+  const saved = localStorage.getItem('lfn-theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  function applyTheme(t) {
+    if (t === 'dark') {
+      root.setAttribute('data-theme', 'dark');
+      toggleBtn.textContent = '浅色模式';
+    } else {
+      root.removeAttribute('data-theme');
+      toggleBtn.textContent = '深色模式';
+    }
+  }
+  applyTheme(saved || (prefersDark ? 'dark' : 'light'));
+  toggleBtn.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('lfn-theme', next);
+    applyTheme(next);
+  });
+
+  // Interactive Figure 1: Anchors & Dotall
+  const ANCHOR_MODES = {
+    'ruby-default': {
+      active: [true, true, true, true],
+      dotMatchesNl: false,
+      resA: { text: '命中（③ → ④）', color: 'var(--green)' },
+      resB: { text: '失配（. 在 \\n 处阻断）', color: 'var(--red)' },
+      badge: 'Ruby / Logstash 默认',
+      badgeBg: 'var(--blue-soft)', badgeColor: 'var(--blue)',
+      title: '^ 与 $ 默认逐行生效，. 默认不跨换行',
+      desc: '在 Ruby（Oniguruma）和 Logstash（Joni）里，不需要任何标志位，<code>^</code> 就同时认 ① 和 ③，<code>$</code> 同时认 ② 和 ④，所以 <code>^beta$</code> 直接命中第二行；但点号 <code>.</code> 依然不匹配 <code>\\n</code>。'
+    },
+    'ruby-m': {
+      active: [true, true, true, true],
+      dotMatchesNl: true,
+      resA: { text: '命中（③ → ④）', color: 'var(--green)' },
+      resB: { text: '命中（(?m) 让 . 吃掉 \\n）', color: 'var(--green)' },
+      badge: 'Ruby / Logstash (?m)',
+      badgeBg: 'var(--green-soft)', badgeColor: 'var(--green)',
+      title: 'Ruby 的 (?m) 打开的是点号跨行（等价于其他语言的 ?s）',
+      desc: 'Ruby 里 <code>^</code> 和 <code>$</code> 本来就逐行匹配，加上 <code>(?m)</code> 改变的是 <code>.</code> 的行为：点号现在可以匹配 <code>\\n</code>，因此 <code>(?m)alpha.beta</code> 跨行命中。'
+    },
+    'go-default': {
+      active: [true, false, false, true],
+      dotMatchesNl: false,
+      resA: { text: '失配（^ 只认 ①，$ 只认 ④）', color: 'var(--red)' },
+      resB: { text: '失配（. 在 \\n 处阻断）', color: 'var(--red)' },
+      badge: 'Go (RE2) 默认',
+      badgeBg: 'var(--amber-soft)', badgeColor: 'var(--amber)',
+      title: 'Go 默认 ^ / $ 只认整串起止，. 不跨换行',
+      desc: 'Go 标准库 <code>regexp</code>（以及 PCRE / Python / JS）不带 flag 时，② 和 ③ 不是锚点位置，所以 <code>^beta$</code> 无法命中第二行，<code>alpha.beta</code> 同样在 <code>\\n</code> 处阻断。'
+    },
+    'go-m': {
+      active: [true, true, true, true],
+      dotMatchesNl: false,
+      resA: { text: '命中（(?m) 打开逐行锚点）', color: 'var(--green)' },
+      resB: { text: '失配（(?m) 不改变 . 的行为）', color: 'var(--red)' },
+      badge: 'Go (RE2) (?m)',
+      badgeBg: 'var(--red-soft)', badgeColor: 'var(--red)',
+      title: '最易踩坑点：Go 的 (?m) 只管 ^ / $，不管点号',
+      desc: '把 Ruby 风格的 <code>(?m)alpha.beta</code> 直接拿到 Go 里跑，Go 不会报错，<code>^</code> / <code>$</code> 也会按行工作，但 <code>.</code> 依然不匹配 <code>\\n</code>，结果静默失配。'
+    },
+    'go-ms': {
+      active: [true, true, true, true],
+      dotMatchesNl: true,
+      resA: { text: '命中（③ → ④）', color: 'var(--green)' },
+      resB: { text: '命中（(?s) 让 . 匹配 \\n）', color: 'var(--green)' },
+      badge: 'Go (RE2) (?ms)',
+      badgeBg: 'var(--green-soft)', badgeColor: 'var(--green)',
+      title: '同时需要逐行锚点与点号跨行，Go 必须写成 (?ms)',
+      desc: '在 Go 里，<code>m</code> 控制 <code>^</code> / <code>$</code>，<code>s</code> 控制 <code>.</code>，两者互相独立。要对齐 Ruby 下带 <code>(?m)</code> 的锚点与点号语义，Go 侧需要同时开启 <code>m</code> 和 <code>s</code>。'
+    }
+  };
+
+  function setAnchorVisual(idx, isOn) {
+    const g = document.getElementById('anc' + idx);
+    const circle = g.querySelector('circle');
+    const texts = g.querySelectorAll('text');
+    if (isOn) {
+      circle.setAttribute('fill', 'var(--blue-soft)');
+      circle.setAttribute('stroke', 'var(--blue)');
+      texts[0].setAttribute('fill', 'var(--blue)');
+      texts[1].setAttribute('fill', 'var(--blue)');
+      texts[1].style.opacity = '1';
+    } else {
+      circle.setAttribute('fill', 'var(--svg-cell)');
+      circle.setAttribute('stroke', 'var(--rule-strong)');
+      texts[0].setAttribute('fill', 'var(--ink-muted)');
+      texts[1].setAttribute('fill', 'var(--ink-muted)');
+      texts[1].style.opacity = '0.22';
+    }
+  }
+
+  function renderAnchorMode(key) {
+    const m = ANCHOR_MODES[key];
+    if (!m) return;
+    document.querySelectorAll('#anchorTabs .stage-btn').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.mode === key);
+    });
+    m.active.forEach((on, i) => setAnchorVisual(i + 1, on));
+
+    const nlRect = document.getElementById('nlRect');
+    const nlText = document.getElementById('nlText');
+    const nlDotLbl = document.getElementById('nlDotLbl');
+    if (m.dotMatchesNl) {
+      nlRect.setAttribute('fill', 'var(--green-soft)');
+      nlRect.setAttribute('stroke', 'var(--green)');
+      nlRect.removeAttribute('stroke-dasharray');
+      nlText.setAttribute('fill', 'var(--green)');
+      nlDotLbl.setAttribute('fill', 'var(--green)');
+      nlDotLbl.textContent = '. 可匹配 \\n';
+    } else {
+      nlRect.setAttribute('fill', 'var(--red-soft)');
+      nlRect.setAttribute('stroke', 'var(--red)');
+      nlRect.setAttribute('stroke-dasharray', '4 3');
+      nlText.setAttribute('fill', 'var(--red)');
+      nlDotLbl.setAttribute('fill', 'var(--red)');
+      nlDotLbl.textContent = '. 不匹配 \\n';
+    }
+
+    const resA = document.getElementById('resA');
+    resA.textContent = m.resA.text;
+    resA.setAttribute('fill', m.resA.color);
+    const resB = document.getElementById('resB');
+    resB.textContent = m.resB.text;
+    resB.setAttribute('fill', m.resB.color);
+
+    const badge = document.getElementById('anchorBadge');
+    badge.textContent = m.badge;
+    badge.style.background = m.badgeBg;
+    badge.style.color = m.badgeColor;
+    document.getElementById('anchorTitle').textContent = m.title;
+    document.getElementById('anchorDesc').innerHTML = m.desc;
+  }
+
+  document.querySelectorAll('#anchorTabs .stage-btn').forEach(b => {
+    b.addEventListener('click', () => renderAnchorMode(b.dataset.mode));
+  });
+  renderAnchorMode('ruby-default');
+
+  // Interactive Figure 2: Compile-time Fallback
+  const FB_CASES = {
+    base10: {
+      pat1: '(?<![0-9.+-])(?>...)',
+      pat2: '含反向否定断言与原子组',
+      gateColor: 'var(--amber)',
+      gateRes: '编译拒绝（语法不支持）',
+      gateSub: '触发编译期回落',
+      topActive: false,
+      topColor: 'var(--rule-strong)',
+      topMain: '未走此路径',
+      topSub: '不会因运行期失配再回落',
+      botActive: true,
+      botColor: 'var(--green)',
+      botMain: '编译通过，语义完整保留',
+      botSub: '需配套超时或重试上限保护',
+      badge: '安全回落',
+      badgeBg: 'var(--green-soft)', badgeColor: 'var(--green)',
+      title: '语法报错反而最安全：第一档拒编，明确交由第二档处理',
+      desc: '包含 <code>(?&lt;!...)</code> 或 <code>(?&gt;...)</code> 的模式会被 RE2 直接拒绝，编译期立刻回落到支持对应特性的回溯引擎，不会出现语义悄悄走样的问题。'
+    },
+    flags: {
+      pat1: '(?m)alpha.beta / ^beta$',
+      pat2: '来自 Ruby/Logstash，无高级语法',
+      gateColor: 'var(--red)',
+      gateRes: '编译通过（无任何报错）',
+      gateSub: '不触发回落，锁定 RE2',
+      topActive: true,
+      topColor: 'var(--red)',
+      topMain: '按 Go 语义运行，多行静默失配',
+      topSub: '运行期失配也不会切去第二档',
+      botActive: false,
+      botColor: 'var(--rule-strong)',
+      botMain: '永远不会被调用',
+      botSub: '即便第二档语义完全正确',
+      badge: '静默语义偏移',
+      badgeBg: 'var(--red-soft)', badgeColor: 'var(--red)',
+      title: '最危险的路径：两边都能编译，但语义完全相反',
+      desc: '因为表达式只包含 RE2 支持的基础语法，第一档会直接编译成功并接管后续所有匹配；第二档的 Ruby 兼容引擎根本没有机会介入，线上数据静默失配。'
+    },
+    dup: {
+      pat1: '(?<id>\\d+)|(?<id>[a-z]+)',
+      pat2: '多分支复用同名捕获组',
+      gateColor: 'var(--amber)',
+      gateRes: 'Go 1.22+ 编译通过',
+      gateSub: 'SubexpNames 含重复 "id"',
+      topActive: true,
+      topColor: 'var(--amber)',
+      topMain: 'SubexpIndex("id") 仅返回索引 1',
+      topSub: '输入 "abc" 命中索引 2，按名取值为空',
+      botActive: false,
+      botColor: 'var(--rule-strong)',
+      botMain: '未触发回落',
+      botSub: '需遍历 SubexpNames 取非空组',
+      badge: '取值逻辑盲区',
+      badgeBg: 'var(--amber-soft)', badgeColor: 'var(--amber)',
+      title: '同名捕获组能编译，但单索引查询会漏掉后续分支',
+      desc: 'Go 允许同名捕获组编译通过，但 <code>SubexpIndex("id")</code> 只返回首个下标。迁移 Grok 组合模式时，必须按完整组名列表遍历全部同名槽位。'
+    }
+  };
+
+  function renderFbCase(key) {
+    const c = FB_CASES[key];
+    if (!c) return;
+    document.querySelectorAll('#fbTabs .stage-btn').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.case === key);
+    });
+    document.getElementById('fbPat1').textContent = c.pat1;
+    document.getElementById('fbPat2').textContent = c.pat2;
+
+    document.getElementById('fbGateBox').setAttribute('stroke', c.gateColor);
+    const gateRes = document.getElementById('fbGateRes');
+    gateRes.textContent = c.gateRes;
+    gateRes.setAttribute('fill', c.gateColor);
+    document.getElementById('fbGateSub').textContent = c.gateSub;
+
+    const pTop = document.getElementById('fbPathTop');
+    const bTop = document.getElementById('fbTopBox');
+    const tMain = document.getElementById('fbTopMain');
+    const tSub = document.getElementById('fbTopSub');
+    tMain.textContent = c.topMain;
+    tSub.textContent = c.topSub;
+    if (c.topActive) {
+      pTop.setAttribute('stroke', c.topColor);
+      pTop.setAttribute('stroke-width', '2');
+      pTop.removeAttribute('stroke-dasharray');
+      pTop.setAttribute('marker-end', c.topColor === 'var(--red)' ? 'url(#arrRed)' : 'url(#arrAmber)');
+      bTop.setAttribute('stroke', c.topColor);
+      bTop.setAttribute('stroke-width', '1.8');
+      tMain.setAttribute('fill', c.topColor);
+      tSub.setAttribute('fill', 'var(--ink-2)');
+    } else {
+      pTop.setAttribute('stroke', 'var(--rule-strong)');
+      pTop.setAttribute('stroke-width', '1.6');
+      pTop.setAttribute('stroke-dasharray', '4 3');
+      pTop.setAttribute('marker-end', 'url(#arrInk)');
+      bTop.setAttribute('stroke', 'var(--rule-strong)');
+      bTop.setAttribute('stroke-width', '1.4');
+      tMain.setAttribute('fill', 'var(--ink-muted)');
+      tSub.setAttribute('fill', 'var(--ink-muted)');
+    }
+
+    const pBot = document.getElementById('fbPathBot');
+    const bBot = document.getElementById('fbBotBox');
+    const bMain = document.getElementById('fbBotMain');
+    const bSub = document.getElementById('fbBotSub');
+    bMain.textContent = c.botMain;
+    bSub.textContent = c.botSub;
+    if (c.botActive) {
+      pBot.setAttribute('stroke', c.botColor);
+      pBot.setAttribute('stroke-width', '2');
+      pBot.removeAttribute('stroke-dasharray');
+      pBot.setAttribute('marker-end', 'url(#arrGreen)');
+      bBot.setAttribute('stroke', c.botColor);
+      bBot.setAttribute('stroke-width', '1.8');
+      bMain.setAttribute('fill', c.botColor);
+      bSub.setAttribute('fill', 'var(--ink-2)');
+    } else {
+      pBot.setAttribute('stroke', 'var(--rule-strong)');
+      pBot.setAttribute('stroke-width', '1.6');
+      pBot.setAttribute('stroke-dasharray', '4 3');
+      pBot.setAttribute('marker-end', 'url(#arrInk)');
+      bBot.setAttribute('stroke', 'var(--rule-strong)');
+      bBot.setAttribute('stroke-width', '1.4');
+      bMain.setAttribute('fill', 'var(--ink-muted)');
+      bSub.setAttribute('fill', 'var(--ink-muted)');
+    }
+
+    const badge = document.getElementById('fbBadge');
+    badge.textContent = c.badge;
+    badge.style.background = c.badgeBg;
+    badge.style.color = c.badgeColor;
+    document.getElementById('fbTitle').textContent = c.title;
+    document.getElementById('fbDesc').innerHTML = c.desc;
+  }
+
+  document.querySelectorAll('#fbTabs .stage-btn').forEach(b => {
+    b.addEventListener('click', () => renderFbCase(b.dataset.case));
+  });
+  renderFbCase('base10');
+
+  // Copy buttons
+  document.querySelectorAll('.copy-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      const txt = b.getAttribute('data-copy');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => {
+          b.textContent = '已复制';
+          setTimeout(() => { b.textContent = '复制'; }, 1400);
+        });
+      }
+    });
+  });
+
+  // Scroll-spy TOC
+  const tocLinks = Array.from(document.querySelectorAll('#tocList a'));
+  const tocTargets = tocLinks
+    .map(a => ({ link: a, el: document.querySelector(a.getAttribute('href')) }))
+    .filter(x => x.el);
+
+  function syncToc() {
+    const offset = 110;
+    let cur = tocTargets[0];
+    for (const item of tocTargets) {
+      if (item.el.getBoundingClientRect().top <= offset) cur = item;
+    }
+    tocLinks.forEach(a => a.classList.remove('active'));
+    if (cur) cur.link.classList.add('active');
+  }
+  window.addEventListener('scroll', syncToc, { passive: true });
+  syncToc();
+})();
+</script>
+</body>
+</html>
