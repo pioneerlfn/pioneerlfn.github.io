@@ -1,0 +1,1498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="description" content="一个 Go 进程在经历内存峰值后，HeapAlloc 回落且 Go 已通过 MADV_DONTNEED 归还绝大部分空闲堆，进程 RSS 却在业务平稳期反向匀速回涨，smaps 里的 AnonHugePages 又几乎看不出异常。本文从 Go 虚拟地址账本、khugepaged 合并填零、PMD 拆表与 /proc/kpageflags 实测把这笔账对清楚。" />
+<title>内存消失之谜 | LFN</title>
+<link rel="icon" href="/favicon.ico" />
+<style>
+  :root {
+    --paper: #faf8f4;
+    --paper-elevated: #ffffff;
+    --paper-subtle: #f2efe9;
+    --paper-code: #1c1917;
+    --ink: #1c1917;
+    --ink-2: #44403c;
+    --ink-muted: #78716c;
+    --rule: rgba(28, 25, 23, 0.12);
+    --rule-strong: rgba(28, 25, 23, 0.22);
+
+    --blue: #1d4ed8;
+    --blue-soft: rgba(29, 78, 216, 0.08);
+    --amber: #b45309;
+    --amber-soft: rgba(180, 83, 9, 0.09);
+    --red: #be123c;
+    --red-soft: rgba(190, 18, 60, 0.08);
+    --green: #047857;
+    --green-soft: rgba(4, 120, 87, 0.08);
+
+    --svg-bg: #ffffff;
+    --svg-panel: #faf8f4;
+    --svg-cell: #f2efe9;
+
+    --serif: Georgia, "Songti SC", "STSong", "Noto Serif SC", "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  [data-theme="dark"] {
+    --paper: #121110;
+    --paper-elevated: #191816;
+    --paper-subtle: #22201d;
+    --paper-code: #0c0b0a;
+    --ink: #edeae4;
+    --ink-2: #c8c3ba;
+    --ink-muted: #8f8a82;
+    --rule: rgba(237, 234, 228, 0.11);
+    --rule-strong: rgba(237, 234, 228, 0.22);
+
+    --blue: #60a5fa;
+    --blue-soft: rgba(96, 165, 250, 0.13);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #fb7185;
+    --red-soft: rgba(251, 113, 133, 0.13);
+    --green: #34d399;
+    --green-soft: rgba(52, 211, 153, 0.13);
+
+    --svg-bg: #171614;
+    --svg-panel: #1f1d1a;
+    --svg-cell: #292622;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; overflow-x: clip; }
+  body {
+    margin: 0;
+    overflow-x: clip;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15.5px;
+    line-height: 1.82;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Minimal Masthead */
+  .masthead {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--paper) 92%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--rule);
+  }
+  .masthead-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand-row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-home {
+    font-family: var(--serif);
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    text-decoration: none;
+    padding-right: 12px;
+    border-right: 1px solid var(--rule-strong);
+  }
+  .brand-home:hover { color: var(--blue); }
+  .brand-section {
+    font-size: 13px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .theme-toggle {
+    border: 1px solid var(--rule-strong);
+    background: transparent;
+    color: var(--ink-2);
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .theme-toggle:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+
+  /* Docs-Style Left Sidebar + Main Shell */
+  .shell {
+    max-width: 1320px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    align-items: start;
+  }
+  .sidebar {
+    position: sticky;
+    top: 52px;
+    height: calc(100vh - 52px);
+    overflow-y: auto;
+    border-right: 1px solid var(--rule);
+    padding: 28px 16px 36px;
+  }
+  .nav-part {
+    margin-bottom: 22px;
+  }
+  .nav-part:last-child {
+    margin-bottom: 0;
+  }
+  .nav-part-title {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    padding: 0 10px 7px;
+  }
+  .nav-link {
+    display: block;
+    padding: 6px 10px;
+    border-radius: 6px;
+    color: var(--ink-2);
+    text-decoration: none;
+    font-size: 13px;
+    line-height: 1.45;
+    margin-bottom: 2px;
+    transition: background 0.14s, color 0.14s;
+  }
+  .nav-link:hover {
+    background: var(--paper-subtle);
+    color: var(--ink);
+  }
+  .nav-link.active {
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-weight: 600;
+  }
+  .nav-sublink {
+    padding: 4.5px 10px 4.5px 22px;
+    font-size: 12.5px;
+    color: var(--ink-muted);
+  }
+  article {
+    min-width: 0;
+    padding: 40px 48px 88px;
+    max-width: 960px;
+  }
+  .measure { max-width: 740px; width: 100%; }
+  .figure, .table-wrap, .cmd-block { max-width: 100%; }
+
+  /* Header */
+  .kicker {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--red);
+    margin-bottom: 12px;
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 34px;
+    line-height: 1.28;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    margin: 0 0 16px;
+    color: var(--ink);
+  }
+  .lead {
+    font-size: 16px;
+    line-height: 1.82;
+    color: var(--ink-2);
+    margin: 0 0 14px;
+  }
+
+  /* Sections */
+  section {
+    padding-top: 34px;
+    margin-top: 34px;
+    border-top: 1px solid var(--rule);
+    scroll-margin-top: 72px;
+  }
+  h2 {
+    font-family: var(--serif);
+    font-size: 23px;
+    line-height: 1.35;
+    margin: 0 0 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    color: var(--ink);
+  }
+  .sec-idx {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  h3 {
+    font-size: 16.5px;
+    line-height: 1.45;
+    margin: 26px 0 10px;
+    font-weight: 700;
+    color: var(--ink);
+    scroll-margin-top: 72px;
+  }
+  p { margin: 0 0 14px; color: var(--ink-2); }
+  ul, ol { margin: 0 0 16px; padding-left: 20px; color: var(--ink-2); }
+  li { margin-bottom: 7px; }
+  strong { color: var(--ink); }
+  .measure a {
+    color: var(--blue);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--blue) 42%, transparent);
+  }
+  .measure a:hover { text-decoration-color: var(--blue); }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.87em;
+    background: var(--paper-subtle);
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  /* Callout note */
+  .note-strip {
+    border-left: 3px solid var(--blue);
+    padding: 4px 0 4px 18px;
+    margin: 20px 0 22px;
+    color: var(--ink-2);
+    font-size: 14.5px;
+  }
+  .note-strip.warn { border-left-color: var(--amber); }
+  .note-strip strong { color: var(--ink); }
+
+  /* Schematic Figure Frame */
+  .figure {
+    margin: 24px 0 28px;
+    background: var(--svg-bg);
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .figure-bar {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--paper-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .figure-caption-top {
+    font-family: var(--mono);
+    font-weight: 700;
+    color: var(--ink);
+    font-size: 12px;
+  }
+  .stage-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .stage-btn {
+    border: 1px solid var(--rule-strong);
+    background: var(--paper-elevated);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+  .stage-btn:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+  .stage-btn.is-active {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #ffffff;
+  }
+  [data-theme="dark"] .stage-btn.is-active {
+    color: #0c0b0a;
+  }
+  .figure-body {
+    padding: 16px;
+    overflow-x: auto;
+  }
+  .figure-body svg {
+    display: block;
+    width: 100%;
+    min-width: 680px;
+    height: auto;
+  }
+  .stage-explain {
+    padding: 12px 16px;
+    border-top: 1px solid var(--rule);
+    background: var(--paper-subtle);
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: var(--ink-2);
+  }
+  .stage-explain-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .stage-badge {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+  .figure-foot {
+    padding: 9px 16px;
+    border-top: 1px solid var(--rule);
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    background: var(--paper-subtle);
+  }
+
+  /* Interactive SVG region states */
+  .ledger-region {
+    cursor: pointer;
+    transition: opacity 0.16s ease;
+  }
+  .ledger-region.is-dim {
+    opacity: 0.32;
+  }
+  .cell-active-text {
+    fill: #ffffff;
+  }
+  [data-theme="dark"] .cell-active-text {
+    fill: #0c0b0a;
+  }
+
+  /* Sim metrics strip inside figure */
+  .sim-stats {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border-top: 1px solid var(--rule);
+  }
+  .sim-stat {
+    background: var(--paper-elevated);
+    padding: 10px 12px;
+  }
+  .sim-stat-k {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+    margin-bottom: 3px;
+  }
+  .sim-stat-v {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .sim-stat-s {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    margin-top: 2px;
+  }
+
+  /* Tables (booktabs) */
+  .table-wrap {
+    overflow-x: auto;
+    margin: 18px 0 24px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    border-top: 1.5px solid var(--ink);
+    border-bottom: 1.5px solid var(--ink);
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  th {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Code blocks */
+  .cmd-block {
+    margin: 14px 0 18px;
+    border-radius: 8px;
+    background: var(--paper-code);
+    color: #e7e5e4;
+    overflow: hidden;
+  }
+  .cmd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.09);
+    font-size: 12px;
+    color: #a8a29e;
+    font-family: var(--mono);
+  }
+  .copy-btn {
+    border: 1px solid rgba(255,255,255,0.2);
+    background: transparent;
+    color: #e7e5e4;
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: rgba(255,255,255,0.1); }
+  .cmd-block pre {
+    margin: 0;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.62;
+  }
+  .cmd-block code {
+    background: transparent;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+    overflow-wrap: normal;
+  }
+
+  /* Footer Nav */
+  .post-footer {
+    margin-top: 48px;
+    padding-top: 22px;
+    border-top: 1px solid var(--rule-strong);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+    color: var(--ink-muted);
+  }
+  .post-footer a {
+    color: var(--ink-2);
+    text-decoration: none;
+  }
+  .post-footer a:hover { color: var(--blue); }
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  @media (max-width: 980px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .sidebar { display: none; }
+    article {
+      padding: 28px 18px 64px;
+      max-width: 100%;
+    }
+    h1 { font-size: 28px; }
+    h2 { font-size: 21px; }
+  }
+  @media (max-width: 680px) {
+    .sim-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand-row">
+      <a class="brand-home" href="/">LFN</a>
+      <span class="brand-section">Go Runtime · Linux 透明大页与 RSS 账本</span>
+    </div>
+    <button class="theme-toggle" id="themeToggle" type="button">深色模式</button>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" aria-label="文档目录">
+    <nav id="tocList">
+      <div class="nav-part">
+        <div class="nav-part-title">一、机制与原理</div>
+        <a class="nav-link active" href="#top">概述与现象</a>
+        <a class="nav-link" href="#sec-ledgers">01 两本独立的账</a>
+        <a class="nav-link" href="#sec-khugepaged">02 khugepaged 合并填零</a>
+        <a class="nav-link" href="#sec-split">03 AnonHugePages 隐身</a>
+        <a class="nav-link" href="#sec-deferred">04 deferred_split 边界</a>
+      </div>
+      <div class="nav-part">
+        <div class="nav-part-title">二、现场核验与总结</div>
+        <a class="nav-link" href="#sec-verify">05 现场怎么把账对上</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-prom">原始指标与 PromQL</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-thp">THP 开关与内核计数</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-kpf">KPF_THP 物理页抽样</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-close">关闭 THP 边界与误判</a>
+        <a class="nav-link" href="#sec-summary">06 小结与参考资料</a>
+      </div>
+    </nav>
+  </aside>
+
+  <article>
+    <header class="measure" id="top">
+      <div class="kicker">2026-12-15 · Go Runtime &amp; Linux Memory</div>
+      <h1>内存消失之谜</h1>
+      <p class="lead">
+        一个长期运行的 Go 服务在经历一次内存高峰后，业务流量很快恢复了平稳：<code>HeapAlloc</code> 从 30 GiB 掉回 3 GiB 左右，<code>Sys</code> 停在 32 GiB，<code>HeapReleased</code> 升到了 26 GiB。按 Go 运行时自己的账本算，进程当前应该只占约 <code>Sys - HeapReleased = 6 GiB</code> 物理内存；但操作系统监控里的 <code>RSS</code> 在短暂回落到 10 GiB 之后，在业务平稳的几个小时里又按大约 <code>1.5 MiB/s</code> 的速率匀速往回涨，一路停在了 24 GiB。
+      </p>
+      <p>
+        怀疑透明大页（THP）后去查 <code>/proc/&lt;pid&gt;/smaps</code>，里面的 <code>AnonHugePages</code> 又只有不到 2 GiB。那多出来的十几 GiB 内存，在 Go 的账本里已经“还给系统了”，在 <code>smaps</code> 的大页统计里也“看不见”，但在 <code>RSS</code> 里依然计入物理占用。顺着这个现象往下追，有几个问题需要逐一理清：
+      </p>
+      <ul>
+        <li>Go 的 <code>runtime.MemStats</code>（<code>Sys</code>、<code>HeapSys</code>、<code>HeapInuse</code>、<code>HeapAlloc</code>、<code>HeapIdle</code>、<code>HeapReleased</code>）和 Linux 的 <code>RSS</code>、<code>AnonHugePages</code> 分别按什么维度记账，为什么正常情况下 <code>Sys - HeapReleased ≈ RSS</code>，但有时会差出十几 GiB；</li>
+        <li>Go 已经通过 <code>madvise(MADV_DONTNEED)</code> 通知内核回收物理页，为什么在宿主机开启 <code>THP = always</code> 时，<code>RSS</code> 还会在业务平稳期匀速反向爬升；</li>
+        <li>既然底层确实和大页有关，为什么 <code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code> 只有 1–2 GiB，大页统计怎么会“隐身”；</li>
+        <li>排查 THP 时经常被提到的 <code>deferred_split</code>，到底影响的是进程 <code>RSS</code>，还是 cgroup 内存统计；</li>
+        <li>遇到同类现象时，怎样用 <code>/proc/&lt;pid&gt;/pagemap</code> 与 <code>/proc/kpageflags</code> 验证物理页真实类型，以及关闭 THP 后的生效边界是什么。</li>
+      </ul>
+      <p>下面按这几个问题记一下。文中的容量数值为脱敏后的示例规模（以 32 GiB 峰值、3 GiB 稳态堆为例），内核参数和行为以 Linux x86_64（4 KiB 基页、2 MiB THP）与 Go 1.16+（Linux 默认使用 <code>MADV_DONTNEED</code>）为准。</p>
+    </header>
+
+    <!-- Section 01 -->
+    <section id="sec-ledgers">
+      <div class="measure">
+        <h2><span class="sec-idx">01</span><span>两本独立的账：Go 虚拟地址账本与 Linux 物理页帧</span></h2>
+        <p>
+          排查 Go 内存时最容易混在一起的，是把用户态分配器的虚拟地址账本，当成了操作系统里的物理内存占用。
+        </p>
+        <p>
+          进程在用户态看到的是<strong>虚拟地址空间</strong>，它只是一段地址编号；真正占在内存条（RAM）上的是<strong>物理页帧</strong>。虚拟地址只有被写入、触发缺页并建立页表映射后，才会绑定到物理页帧并计入 <code>RSS</code>（Resident Set Size）。
+        </p>
+        <p>
+          Go 运行时暴露的 <code>runtime.MemStats</code>（对应 Prometheus 里的 <code>go_memstats_*</code>）站在进程用户态分配器的视角，按虚拟地址区间和 <code>mspan</code> 的状态来记账，几个核心字段存在严格的包含关系：
+        </p>
+        <ul>
+          <li><code>Sys</code>：Go 运行时向操作系统累计申请过的虚拟地址空间总和，等于 <code>HeapSys</code> 加上协程栈（<code>StackSys</code>）、GC 元数据（<code>GCSys</code>）、分配器元数据（<code>MSpanSys</code> / <code>MCacheSys</code> / <code>BuckHashSys</code> / <code>OtherSys</code>）等非堆结构。Go 归还内存时通常只退物理页、不退虚拟地址（留着后续复用），所以 <code>Sys</code> 几乎只涨不跌；</li>
+          <li><code>HeapSys = HeapInuse + HeapIdle</code>：堆区向操作系统申请的总虚拟地址空间，拆成“正在使用中的 <code>mspan</code>”和“整块空闲的 <code>mspan</code>”两半；</li>
+          <li><code>HeapInuse</code> 包含两部分：正在被对象占用的 <code>HeapAlloc</code>（含刚变成垃圾、尚未被 GC 清扫的对象），以及 <code>HeapInuse - HeapAlloc</code> 这部分 <code>mspan</code> 内部空余（可以理解为堆内碎片的上界）；</li>
+          <li><code>HeapIdle</code> 也包含两部分：尚未归还操作系统的保留空闲页 <code>HeapIdle - HeapReleased</code>，以及已经通过 <code>madvise(MADV_DONTNEED)</code> 通知操作系统回收物理页（或新映射尚未使用）的 <code>HeapReleased</code>。</li>
+        </ul>
+        <p>
+          因此，在没有大量 cgo / mmap 堆外分配、且内核按预期回收物理页的前提下，Go 运行时自己估算的物理内存占用就是：
+        </p>
+        <div class="note-strip">
+          <strong>Go 估算物理内存</strong> = <code>Sys - HeapReleased</code> = <code>HeapAlloc</code> + <code>(HeapInuse - HeapAlloc)</code> + <code>(HeapIdle - HeapReleased)</code> + 非堆 <code>Sys</code>。
+        </div>
+        <p>
+          如果回到开头的示例：峰值过后，<code>Sys = 32.0 GiB</code>，<code>HeapAlloc = 3.2 GiB</code>，<code>HeapInuse = 4.6 GiB</code>，<code>HeapIdle = 26.6 GiB</code>，<code>HeapReleased = 26.1 GiB</code>，非堆 <code>Sys = 0.8 GiB</code>。按上面公式一算，Go 认为自己占用的物理内存只有 <code>32.0 - 26.1 = 5.9 GiB</code>。只要发现进程 <code>RSS</code>（24.0 GiB）远高于 <code>Sys - HeapReleased</code>（5.9 GiB），就可以先排除“Go 堆对象泄漏”和“Go 空闲堆没归还”，把排查焦点直接切到堆外分配或 Linux 内核物理页层面。
+        </p>
+      </div>
+
+      <!-- Figure 1: Dual-layer Memory Ledger -->
+      <div class="figure">
+        <div class="figure-bar">
+          <span class="figure-caption-top">图 1 · Go 虚拟地址账本（上）与 Linux 物理页帧记账（下）对照</span>
+          <div class="stage-tabs" id="ledgerTabs" role="tablist">
+            <button class="stage-btn is-active" type="button" data-term="all">总览</button>
+            <button class="stage-btn" type="button" data-term="Sys">Sys</button>
+            <button class="stage-btn" type="button" data-term="HeapAlloc">HeapAlloc</button>
+            <button class="stage-btn" type="button" data-term="HeapReleased">HeapReleased</button>
+            <button class="stage-btn" type="button" data-term="RSS">RSS</button>
+            <button class="stage-btn" type="button" data-term="AnonHugePages">AnonHugePages</button>
+            <button class="stage-btn" type="button" data-term="KPF_THP">KPF_THP</button>
+            <button class="stage-btn" type="button" data-term="deferred_split">deferred_split</button>
+          </div>
+        </div>
+        <div class="figure-body">
+          <svg id="ledgerSvg" viewBox="0 0 840 456" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Go 虚拟地址账本与 Linux 物理内存两层对照图">
+            <defs>
+              <pattern id="hatchMuted" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="7" stroke="var(--ink-muted)" stroke-width="1.2" stroke-opacity="0.25" />
+              </pattern>
+            </defs>
+
+            <rect x="0" y="0" width="840" height="456" fill="var(--svg-bg)" />
+
+            <!-- Upper Layer: Go Runtime -->
+            <rect x="14" y="12" width="812" height="196" rx="8" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="26" y="34" font-size="13" font-weight="700" fill="var(--ink)">上层：Go Runtime 虚拟地址账本（runtime.MemStats，示例总计 Sys = 32.0 GiB）</text>
+
+            <!-- Sys outer -->
+            <g class="ledger-region" data-term="Sys">
+              <rect x="26" y="46" width="788" height="122" rx="6" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.4" />
+              <text x="36" y="64" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--ink)">Sys = 32.0 GiB（HeapSys 31.2 GiB + 非堆 Sys 0.8 GiB）</text>
+            </g>
+
+            <!-- HeapSys -->
+            <g class="ledger-region" data-term="Sys">
+              <rect x="36" y="74" width="602" height="84" rx="5" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.2" />
+              <text x="46" y="91" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--ink-2)">HeapSys = 31.2 GiB（HeapInuse 4.6 + HeapIdle 26.6）</text>
+            </g>
+
+            <!-- HeapAlloc -->
+            <g class="ledger-region" data-term="HeapAlloc">
+              <rect x="46" y="100" width="166" height="48" rx="4" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.6" />
+              <text x="129" y="120" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--blue)">HeapAlloc 3.2G</text>
+              <text x="129" y="137" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">已分配堆对象</text>
+            </g>
+
+            <!-- HeapInuse - HeapAlloc -->
+            <g class="ledger-region" data-term="HeapAlloc">
+              <rect x="218" y="100" width="124" height="48" rx="4" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.2" stroke-dasharray="3 2" />
+              <text x="280" y="120" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--ink)">空余 1.4G</text>
+              <text x="280" y="137" text-anchor="middle" font-size="10.2" fill="var(--ink-muted)">Inuse − Alloc</text>
+            </g>
+
+            <!-- HeapIdle - HeapReleased -->
+            <g class="ledger-region" data-term="HeapReleased">
+              <rect x="350" y="100" width="104" height="48" rx="4" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.2" />
+              <text x="402" y="120" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11" font-weight="700" fill="var(--ink)">未还 0.5G</text>
+              <text x="402" y="137" text-anchor="middle" font-size="10.2" fill="var(--ink-muted)">Idle − Rel</text>
+            </g>
+
+            <!-- HeapReleased -->
+            <g class="ledger-region" data-term="HeapReleased">
+              <rect x="460" y="100" width="168" height="48" rx="4" fill="url(#hatchMuted)" stroke="var(--ink-muted)" stroke-width="1.5" stroke-dasharray="5 3" />
+              <text x="544" y="120" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--ink)">HeapReleased 26.1G</text>
+              <text x="544" y="137" text-anchor="middle" font-size="10.2" fill="var(--ink-2)">已 MADV_DONTNEED</text>
+            </g>
+
+            <!-- Non-Heap Sys -->
+            <g class="ledger-region" data-term="Sys">
+              <rect x="648" y="74" width="156" height="84" rx="5" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.3" />
+              <text x="726" y="106" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--blue)">非堆 Sys 0.8G</text>
+              <text x="726" y="125" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">Stack / GC / MSpan</text>
+              <text x="726" y="142" text-anchor="middle" font-size="10.2" fill="var(--ink-muted)">MCache / OtherSys</text>
+            </g>
+
+            <!-- Formula bar -->
+            <rect x="26" y="176" width="788" height="24" rx="4" fill="var(--svg-cell)" />
+            <text x="38" y="192" font-size="11.5" fill="var(--ink)">
+              <tspan font-weight="700" fill="var(--blue)">Go 估算物理占用 = Sys − HeapReleased = 5.9 GiB</tspan>
+              <tspan fill="var(--ink-muted)">（图中所有浅蓝块之和；不含已 MADV_DONTNEED 的虚线区）</tspan>
+            </text>
+
+            <!-- Boundary line -->
+            <line x1="14" y1="226" x2="826" y2="226" stroke="var(--rule-strong)" stroke-width="1.2" stroke-dasharray="5 4" />
+            <rect x="200" y="214" width="440" height="24" rx="12" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+            <text x="420" y="230" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink-muted)">跨层边界：上下两层统计维度独立，不存在竖向一一对齐</text>
+
+            <!-- Lower Layer: Linux Kernel -->
+            <rect x="14" y="246" width="812" height="198" rx="8" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1.2" />
+            <text x="26" y="268" font-size="13" font-weight="700" fill="var(--ink)">下层：Linux 内核页表与物理页帧记账（/proc/&lt;pid&gt;/smaps · kpageflags · cgroup）</text>
+
+            <!-- RSS container -->
+            <g class="ledger-region" data-term="RSS">
+              <rect x="26" y="280" width="576" height="152" rx="6" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.6" />
+              <text x="38" y="299" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--amber)">RSS = 24.0 GiB（当前页表中实际映射到物理 RAM 的常驻页）</text>
+            </g>
+
+            <!-- 4K normal pages -->
+            <g class="ledger-region" data-term="RSS">
+              <rect x="38" y="310" width="154" height="110" rx="5" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-width="1.2" />
+              <text x="115" y="332" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">普通 4 KiB 匿名页</text>
+              <text x="115" y="352" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">页表：4 KiB PTE</text>
+              <text x="115" y="369" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">物理：独立 4 KiB 帧</text>
+              <text x="115" y="394" text-anchor="middle" font-size="10.2" fill="var(--ink-muted)">计入 RSS</text>
+              <text x="115" y="409" text-anchor="middle" font-size="10.2" fill="var(--ink-muted)">不计入 THP 统计</text>
+            </g>
+
+            <!-- AnonHugePages -->
+            <g class="ledger-region" data-term="AnonHugePages">
+              <rect x="202" y="310" width="174" height="110" rx="5" fill="var(--svg-bg)" stroke="var(--blue)" stroke-width="1.5" />
+              <text x="289" y="332" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--blue)">AnonHugePages</text>
+              <text x="289" y="352" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">页表：1 条 2 MiB PMD</text>
+              <text x="289" y="369" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">物理：2 MiB 复合页</text>
+              <text x="289" y="394" text-anchor="middle" font-size="10.2" font-weight="600" fill="var(--blue)">同时计入 RSS、smaps</text>
+              <text x="289" y="409" text-anchor="middle" font-size="10.2" font-weight="600" fill="var(--blue)">与物理 KPF_THP</text>
+            </g>
+
+            <!-- Split PTE-mapped THP -->
+            <g class="ledger-region" data-term="KPF_THP">
+              <rect x="386" y="310" width="204" height="110" rx="5" fill="var(--red-soft)" stroke="var(--red)" stroke-width="1.6" />
+              <text x="488" y="332" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--red)">拆表后的物理 THP 子页</text>
+              <text x="488" y="352" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">页表：已拆为 ≤511 条 PTE</text>
+              <text x="488" y="369" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">物理：仍属 2 MiB 复合页</text>
+              <text x="488" y="394" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--red)">smaps AnonHugePages = 0</text>
+              <text x="488" y="409" text-anchor="middle" font-size="10.2" font-weight="600" fill="var(--ink)">仍计入 RSS 与 KPF_THP</text>
+            </g>
+
+            <!-- deferred_split outside RSS -->
+            <g class="ledger-region" data-term="deferred_split">
+              <rect x="614" y="280" width="200" height="152" rx="6" fill="var(--svg-bg)" stroke="var(--ink-muted)" stroke-width="1.4" stroke-dasharray="5 3" />
+              <text x="714" y="301" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">RSS 之外（仍占 cgroup）</text>
+              <rect x="626" y="312" width="176" height="108" rx="5" fill="var(--svg-panel)" stroke="var(--rule-strong)" stroke-width="1" />
+              <text x="714" y="334" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="var(--ink)">deferred_split</text>
+              <text x="714" y="354" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">已 MADV_DONTNEED 的</text>
+              <text x="714" y="370" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">少量 4 KiB 复合页子页</text>
+              <text x="714" y="394" text-anchor="middle" font-size="10.2" font-weight="600" fill="var(--amber)">已从 RSS 扣除</text>
+              <text x="714" y="409" text-anchor="middle" font-size="10.2" fill="var(--ink-muted)">物理帧未释放，计入 cgroup</text>
+            </g>
+          </svg>
+        </div>
+        <div class="stage-explain">
+          <div class="stage-explain-head">
+            <span class="stage-badge" id="ledgerBadge" style="background:var(--blue-soft);color:var(--blue);">总览</span>
+            <strong id="ledgerTitle">点击上方按钮或图中任意区块，查看各口径的统计主体与差异</strong>
+          </div>
+          <div id="ledgerDesc">上层是 Go 分配器在用户态维护的虚拟地址账本，下层是 Linux 内核按页表项（PMD / PTE）和物理页帧统计的真实 RAM 占用。正常情况下 <code>RSS ≈ Sys - HeapReleased</code>；当右侧红色区块（拆表后的物理 THP）膨胀时，<code>RSS</code> 会远大于 Go 估算值，同时 <code>smaps AnonHugePages</code> 依然很小。</div>
+        </div>
+        <div class="figure-foot">注：图中 32.0 GiB / 5.9 GiB / 24.0 GiB 为脱敏后的典型比例示例，非固定常数。</div>
+      </div>
+    </section>
+
+    <!-- Section 02 -->
+    <section id="sec-khugepaged">
+      <div class="measure">
+        <h2><span class="sec-idx">02</span><span>业务平稳后 RSS 为什么匀速回涨：<code>khugepaged</code> 与 <code>max_ptes_none=511</code></span></h2>
+        <p>
+          先看清 Go 归还内存做了什么。在 Go 1.16 及之后的 Linux 版本上，后台清道夫（<code>scavenger</code>）发现某个 <code>mspan</code> 长期空闲后，会调用：
+        </p>
+        <div class="cmd-block">
+          <div class="cmd-head"><span>Go runtime/sys_linux_amd64.s（sysUnused 语义）</span></div>
+          <pre><code>madvise(addr, n, MADV_DONTNEED)</code></pre>
+        </div>
+        <p>
+          <code>MADV_DONTNEED</code> 的效果很直接：内核立即解除这段虚拟地址对应的页表映射，回收底层的匿名物理页，并立刻从进程 <code>RSS</code> 中扣减。下次进程如果再次访问这段虚拟地址，内核会按缺页异常重新分配清零后的物理页。所以，高峰过后 Go 调用完 <code>MADV_DONTNEED</code>，<code>Sys</code> 停在 32 GiB 不动，<code>RSS</code> 确实先正常回落到了 10 GiB 左右。
+        </p>
+        <p>
+          问题出在接下来的几小时里。这 32 GiB 的虚拟地址空间没有被 <code>munmap</code>，它依然挂在进程的 VMA（虚拟内存区域）里，里面大约有 26 GiB 是已经释放掉的空洞，零散夹杂着 3–4 GiB 仍然活跃的堆对象。
+        </p>
+        <p>
+          如果此时宿主机把 Linux 透明大页（Transparent Huge Pages）配置成了：
+        </p>
+        <div class="cmd-block">
+          <div class="cmd-head"><span>/sys/kernel/mm/transparent_hugepage/enabled</span></div>
+          <pre><code>[always] madvise never</code></pre>
+        </div>
+        <p>
+          内核后台线程 <code>khugepaged</code> 就会按固定节奏巡检进程的匿名 VMA，尝试把连续的 2 MiB 对齐虚拟地址区间（512 个 4 KiB 页）合并成 1 个 2 MiB 物理大页。决定它“要不要合并一块稀疏区域”的核心阈值，是 <code>/sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none</code>。
+        </p>
+        <p>
+          Linux 内核里 <code>max_ptes_none</code> 的默认值是 <strong><code>511</code></strong>。它的含义是：在这 512 个 4 KiB 槽位组成的 2 MiB 区间里，只要空白（未映射）的 PTE 数量不超过 511 个——换句话说，<strong>只要这个 2 MiB 区间里哪怕只有 1 个 4 KiB 页还存着活跃对象</strong>——<code>khugepaged</code> 就认为它符合合并条件。
+        </p>
+        <p>
+          一旦满足条件，<code>khugepaged</code> 会申请一个完整的 2 MiB 物理复合页，把里面那 1 个（或几个）活跃的 4 KiB 页拷贝进去，然后把其余几百个本来已经被 Go <code>MADV_DONTNEED</code> 释放掉的空洞<strong>全部填上物理零页</strong>，最后把 512 条 4 KiB PTE 替换成 1 条 2 MiB PMD 页表项。
+        </p>
+        <p>
+          这个动作有两个直接后果：
+        </p>
+        <ul>
+          <li><strong><code>RSS</code> 匀速回涨</strong>：<code>khugepaged</code> 默认每 <code>scan_sleep_millisecs = 10000</code>（10 秒）扫描 <code>pages_to_scan = 4096</code> 个 4 KiB 页（即 16 MiB），扫描吞吐上限大约是 <code>16 MiB / 10s = 1.6 MiB/s</code>。前面看到的 <code>RSS</code> 在业务平稳期以约 <code>1.5 MiB/s</code> 匀速直线爬升，斜率正好卡在 <code>khugepaged</code> 的扫描速率上；</li>
+          <li><strong>Go 的账本完全不知情</strong>：<code>khugepaged</code> 是内核在后台静默改写页表、重新填充物理零页的，没有通知用户态。Go 运行时里那几百个 4 KiB 区间依然记在 <code>HeapReleased</code> 里，所以 <code>Sys - HeapReleased</code> 不会随之变化，<code>RSS</code> 和 Go 账本之间的差额就此越拉越大。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 03 -->
+    <section id="sec-split">
+      <div class="measure">
+        <h2><span class="sec-idx">03</span><span><code>AnonHugePages</code> 为什么会“隐身”：合并与拆表的并发拉锯</span></h2>
+        <p>
+          顺着上一节的逻辑，按理说如果 <code>RSS</code> 里多出来的十几 GiB 都是 <code>khugepaged</code> 合并出来的 2 MiB 透明大页，那去查 <code>/proc/&lt;pid&gt;/smaps</code>，里面的 <code>AnonHugePages</code> 应该也高达十几 GiB 才对。为什么实测下来 <code>AnonHugePages</code> 往往只有 1–2 GiB，让人误以为“不是 THP 的问题”？
+        </p>
+        <p>
+          原因在于 <strong><code>AnonHugePages</code> 只统计页表层，不统计物理页帧层</strong>。在 Linux 内核的 <code>smaps</code> 统计里，只有当前仍然通过 1 条 2 MiB PMD（Page Middle Directory，带大页标志位）映射的区域，才会计入 <code>AnonHugePages</code>。
+        </p>
+        <p>
+          而 Go 运行时在业务平稳期并不是完全静止的。GC 仍在周期性清扫对象，后台 <code>scavenger</code> 也在持续把新变空的堆页还给操作系统。Go 分配器的内部页大小是 <strong>8 KiB</strong>（2 个 Linux 4 KiB 页），<code>scavenger</code> 调用 <code>MADV_DONTNEED</code> 时，传给内核的经常是 8 KiB、16 KiB、64 KiB 这样远小于 2 MiB 的局部区间。
+        </p>
+        <p>
+          当 Linux 收到一个针对 2 MiB 透明大页内部某个 8 KiB 子区间的 <code>MADV_DONTNEED</code> 时，无法直接把整条 2 MiB PMD 删掉（因为同一个 2 MiB 里还有其他活跃对象）。内核只能执行一次 <strong>PMD 拆页表（<code>split_huge_pmd</code>，对应 <code>/proc/vmstat</code> 中的 <code>thp_split_pmd</code>）</strong>：
+        </p>
+        <ol>
+          <li>把 1 条 2 MiB 的 PMD 页表项拆回 512 条 4 KiB 的 PTE 页表项；</li>
+          <li>解除被 <code>MADV_DONTNEED</code> 指定的那 2 条 4 KiB PTE（共 8 KiB），并把这 8 KiB 从进程 <code>RSS</code> 里扣除；</li>
+          <li>其余 510 条 4 KiB PTE（其中绝大多数正是刚才被 <code>khugepaged</code> 填进去的零页）保持映射不变，<strong>仍然指向同一个 2 MiB 物理复合页，也仍然完整计入 <code>RSS</code></strong>。</li>
+        </ol>
+        <p>
+          PMD 拆成 PTE 之后，整块 2 MiB 区域不再满足“PMD 映射”的条件，于是它在 <code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code> <strong>直接从 2 MiB 掉成 0</strong>。
+        </p>
+        <p>
+          在 <code>THP = always</code> 下，这两个动作会长期并发拉锯：<code>khugepaged</code> 不断把稀疏的 2 MiB 区间合并成 PMD 并把空洞填零（推高 <code>RSS</code>）；Go 的小粒度 <code>MADV_DONTNEED</code> 又不断把刚合并好的 PMD 拆回 512 条 PTE（让 <code>AnonHugePages</code> 归零，但只扣掉 8 KiB 的 <code>RSS</code>）。结果就是：<code>/proc/vmstat</code> 里的 <code>thp_split_pmd</code> 累计到数百万次，<code>smaps</code> 里的 <code>AnonHugePages</code> 只有 1–2 GiB，但底层物理内存里绝大多数仍是已经拆过页表的 2 MiB 复合页。
+        </p>
+      </div>
+
+      <!-- Figure 2: Interactive 2 MiB THP Collapse & Split Simulator -->
+      <div class="figure">
+        <div class="figure-bar">
+          <span class="figure-caption-top">图 2 · 同一块 2 MiB 虚拟地址空间的「合与拆」4 步状态变化</span>
+          <div class="stage-tabs" id="thpTabs" role="tablist">
+            <button class="stage-btn is-active" type="button" data-step="0">A. 峰值后稀疏空闲</button>
+            <button class="stage-btn" type="button" data-step="1">B. khugepaged 合并填零</button>
+            <button class="stage-btn" type="button" data-step="2">C. MADV_DONTNEED 拆表</button>
+            <button class="stage-btn" type="button" data-step="3">D. 并发拉锯稳态</button>
+          </div>
+        </div>
+        <div class="figure-body">
+          <svg id="thpSvg" viewBox="0 0 840 278" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="2 MiB 透明大页合并填零与 MADV_DONTNEED 拆页表过程示意图"></svg>
+        </div>
+        <div class="sim-stats" id="thpStats"></div>
+        <div class="stage-explain">
+          <div class="stage-explain-head">
+            <span class="stage-badge" id="thpBadge"></span>
+            <strong id="thpTitle"></strong>
+          </div>
+          <div id="thpDesc"></div>
+        </div>
+        <div class="figure-foot">示意说明：真实 2 MiB 区间包含 512 个 4 KiB Linux 页（256 个 8 KiB Go 页）；为保证可读性，图中用 64 格网格按比例表示同一块 2 MiB 区域（每格代表 32 KiB，即 8 个 4 KiB 页）。</div>
+      </div>
+    </section>
+
+    <!-- Section 04 -->
+    <section id="sec-deferred">
+      <div class="measure">
+        <h2><span class="sec-idx">04</span><span><code>deferred_split</code> 的边界：影响 cgroup，不直接抬高 RSS</span></h2>
+        <p>
+          网上讨论 Go 与 THP 的文章里，经常能看到一种说法：“因为 <code>MADV_DONTNEED</code> 只触发了 <code>deferred_split</code>，物理大页没拆，所以进程 <code>RSS</code> 降不下来。” 这个归因把两个层面混在一起了，实际排障时有必要划清界限。
+        </p>
+        <p>
+          当 Go 对一个 2 MiB 透明大页里的某 8 KiB（2 个 4 KiB 页）调用 <code>MADV_DONTNEED</code> 时，内核做了两件分开的事：
+        </p>
+        <ul>
+          <li><strong>页表层（立即生效）</strong>：拆开 PMD 页表项，并把这 2 条 4 KiB PTE 清零。因为页表映射已经解除，<strong>这 8 KiB 会立即从进程 <code>RSS</code> 中扣减</strong>；</li>
+          <li><strong>物理页帧层（延迟拆分）</strong>：底层这个 2 MiB 物理复合页里还有 510 个子页在被映射着，内核为了避免在热路径上做昂贵的物理复合页拆分，只是把这个 2 MiB 复合页挂进 <code>deferred_split</code> 链表，等系统全局内存紧张、触发内存回收（reclaim）时再真正把它拆成独立的 4 KiB 物理页并释放那 2 个已解除映射的子页。</li>
+        </ul>
+        <p>
+          因此，这 2 个已解除映射的子页虽然不再计入进程 <code>RSS</code>，但因为整块 2 MiB 物理复合页仍归属在原 cgroup 下，它们<strong>依然计入 cgroup 的匿名内存（如 cgroup v2 的 <code>memory.current</code> / <code>anon</code> 或 cgroup v1 的 <code>inactive_anon</code>）</strong>。如果一个 2 MiB 大页后来陆续被 Go 释放了 400 个 4 KiB 子页，只剩 112 个子页还映射着，你会看到：
+        </p>
+        <ul>
+          <li>这 400 个已释放子页确实从 <code>RSS</code> 里扣掉了；</li>
+          <li>但 cgroup 内存统计仍按完整的 2 MiB 计费，于是出现 <code>cgroup 内存 &gt; 进程 RSS</code>。</li>
+        </ul>
+        <p>
+          也就是说，<strong>把 <code>RSS</code> 从 10 GiB 推回 24 GiB 的主因是 <code>khugepaged</code> 合并填零</strong>（它重新建立了几百条指向零页的 PTE，直接写进了进程页表）；而 <strong><code>deferred_split</code> 解释的是“为什么 cgroup 内存比 <code>RSS</code> 还要高出一截”</strong>。把四个统计口径放进一张表里，区别会很清楚：
+        </p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:22%;">物理/页表状态</th>
+              <th style="width:15%;">进程 <code>RSS</code></th>
+              <th style="width:18%;"><code>smaps AnonHugePages</code></th>
+              <th style="width:20%;"><code>kpageflags KPF_THP</code></th>
+              <th style="width:25%;">cgroup 匿名内存</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>普通 4 KiB 匿名页（PTE 映射）</td>
+              <td>计入</td>
+              <td>不计入</td>
+              <td>不计入</td>
+              <td>计入</td>
+            </tr>
+            <tr>
+              <td>完整 2 MiB 大页（PMD 映射）</td>
+              <td>计入（2 MiB）</td>
+              <td>计入（2 MiB）</td>
+              <td>计入（2 MiB）</td>
+              <td>计入（2 MiB）</td>
+            </tr>
+            <tr>
+              <td>PMD 拆表后仍映射的 PTE 子页（含被填零的页）</td>
+              <td><strong>计入</strong></td>
+              <td><strong>不计入（归 0）</strong></td>
+              <td><strong>计入</strong></td>
+              <td>计入</td>
+            </tr>
+            <tr>
+              <td><code>MADV_DONTNEED</code> 已解除映射、挂在 <code>deferred_split</code> 的子页</td>
+              <td><strong>不计入（已扣减）</strong></td>
+              <td>不计入</td>
+              <td>无 PTE，按进程 pagemap 不可见</td>
+              <td><strong>仍计入</strong>（直至物理拆分）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 05 -->
+    <section id="sec-verify">
+      <div class="measure">
+        <h2><span class="sec-idx">05</span><span>现场怎么把账对上：核验命令、<code>KPF_THP</code> 实测与常见误判</span></h2>
+        <p>
+          线上遇到 Go 进程 <code>RSS</code> 居高不下时，按“先分清 Go 堆内还是内核/堆外 → 再查 THP 配置与拆表计数 → 最后用物理页标志实锤”的顺序，几分钟就能把账对清。
+        </p>
+
+        <h3 id="sec-verify-prom">第一步：用 Prometheus 原始指标把 Go 账本和 Linux RSS 对上</h3>
+        <p>
+          接入标准 <code>prometheus/client_golang</code> 后，Go 运行时与进程采集器会直接暴露一组原始指标，先把排障最常用的几个指标和口径列出来：
+        </p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:30%;">原始 Prometheus 指标名</th>
+              <th style="width:9%;">类型</th>
+              <th style="width:22%;">对应运行时 / 系统项</th>
+              <th style="width:39%;">含义与排障关注点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>process_resident_memory_bytes</code></td>
+              <td>Gauge</td>
+              <td>Linux <code>VmRSS</code></td>
+              <td>操作系统看到的进程实际常驻物理内存；与 Go 估算值对比可判断问题在堆内还是内核/堆外</td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_sys_bytes</code></td>
+              <td>Gauge</td>
+              <td><code>MemStats.Sys</code></td>
+              <td>Go 向操作系统累计申请的虚拟地址空间总和（含堆与非堆），通常只涨不跌</td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_heap_sys_bytes</code></td>
+              <td>Gauge</td>
+              <td><code>MemStats.HeapSys</code></td>
+              <td>堆区向操作系统申请的总虚拟地址空间，满足 <code>HeapSys = HeapInuse + HeapIdle</code></td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_heap_inuse_bytes</code></td>
+              <td>Gauge</td>
+              <td><code>MemStats.HeapInuse</code></td>
+              <td>正在使用中的 <code>mspan</code> 总字节数，包含存活对象、待清扫垃圾及 span 内部空余</td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_heap_alloc_bytes</code></td>
+              <td>Gauge</td>
+              <td><code>MemStats.HeapAlloc</code></td>
+              <td>当前已分配的堆对象字节数（含刚失活、尚未被 GC 清扫的对象）；与 <code>go_memstats_alloc_bytes</code> 同值</td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_heap_idle_bytes</code></td>
+              <td>Gauge</td>
+              <td><code>MemStats.HeapIdle</code></td>
+              <td>完全空闲的 <code>mspan</code> 总字节数，包含“未归还空闲”与“已归还 OS”两部分</td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_heap_released_bytes</code></td>
+              <td>Gauge</td>
+              <td><code>MemStats.HeapReleased</code></td>
+              <td>在 <code>HeapIdle</code> 中已通过 <code>MADV_DONTNEED</code> 归还物理页（或新映射尚未使用）的部分</td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_stack_inuse_bytes</code> / <code>go_memstats_gc_sys_bytes</code> / <code>go_memstats_mspan_sys_bytes</code> / <code>go_memstats_other_sys_bytes</code></td>
+              <td>Gauge</td>
+              <td>非堆结构 <code>Sys</code></td>
+              <td>协程栈、GC 元数据、分配器元数据等非堆占用；汇总值等价于 <code>go_memstats_sys_bytes - go_memstats_heap_sys_bytes</code></td>
+            </tr>
+            <tr>
+              <td><code>go_memstats_alloc_bytes_total</code></td>
+              <td>Counter</td>
+              <td><code>MemStats.TotalAlloc</code></td>
+              <td>进程启动以来累计分配的堆字节数，配合 <code>rate()</code> 计算每秒堆分配速率</td>
+            </tr>
+            <tr>
+              <td><code>go_gc_duration_seconds_sum</code> / <code>_count</code></td>
+              <td>Summary</td>
+              <td>GC STW 耗时与次数</td>
+              <td>标准 <code>client_golang</code> 不导出 <code>go_memstats_gc_cpu_fraction</code>；可用 <code>rate(..._sum)</code> 与 <code>rate(..._count)</code> 看 GC 停顿占比与频率</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="measure">
+        <p>
+          在 Grafana 或 Prometheus 里排障时，把这组指标按下面 4 组 PromQL 配出来（将 <code>{instance="$instance"}</code> 替换为实际标签选择器）：
+        </p>
+        <div class="cmd-block">
+          <div class="cmd-head">
+            <span>Go 内存排障核心 PromQL（按从外到内四步拆解）</span>
+            <button class="copy-btn" type="button" data-copy="# 1. 判断在 Go 堆内还是内核/堆外：对比 Linux RSS 与 Go 估算物理内存&#10;process_resident_memory_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_sys_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_released_bytes{instance=&quot;$instance&quot;}&#10;&#10;# 异常差额（长期显著大于 0 时，重点排查 THP 或 cgo/mmap 堆外占用）&#10;process_resident_memory_bytes{instance=&quot;$instance&quot;}&#10;  - (&#10;      go_memstats_sys_bytes{instance=&quot;$instance&quot;}&#10;      - go_memstats_heap_released_bytes{instance=&quot;$instance&quot;}&#10;    )&#10;&#10;# 2. 拆解 Go 堆内组成（堆对象 / span 内部空余 / 空闲未归还 / 非堆 Sys）&#10;go_memstats_heap_alloc_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_heap_inuse_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_alloc_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_heap_idle_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_released_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_sys_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_sys_bytes{instance=&quot;$instance&quot;}&#10;&#10;# 3. 观察堆分配速率（bytes/s）&#10;rate(go_memstats_alloc_bytes_total{instance=&quot;$instance&quot;}[5m])&#10;&#10;# 4. 观察 GC 频率（次/s）与单位时间 GC 停顿占比（s/s）&#10;rate(go_gc_duration_seconds_count{instance=&quot;$instance&quot;}[5m])&#10;rate(go_gc_duration_seconds_sum{instance=&quot;$instance&quot;}[5m])">复制</button>
+          </div>
+          <pre><code># 1. 判断在 Go 堆内还是内核/堆外：对比 Linux RSS 与 Go 估算物理内存
+process_resident_memory_bytes{instance="$instance"}
+
+go_memstats_sys_bytes{instance="$instance"}
+  - go_memstats_heap_released_bytes{instance="$instance"}
+
+# 异常差额（长期显著大于 0 时，重点排查 THP 或 cgo/mmap 堆外占用）
+process_resident_memory_bytes{instance="$instance"}
+  - (
+      go_memstats_sys_bytes{instance="$instance"}
+      - go_memstats_heap_released_bytes{instance="$instance"}
+    )
+
+# 2. 拆解 Go 堆内组成（堆对象 / span 内部空余 / 空闲未归还 / 非堆 Sys）
+go_memstats_heap_alloc_bytes{instance="$instance"}
+
+go_memstats_heap_inuse_bytes{instance="$instance"}
+  - go_memstats_heap_alloc_bytes{instance="$instance"}
+
+go_memstats_heap_idle_bytes{instance="$instance"}
+  - go_memstats_heap_released_bytes{instance="$instance"}
+
+go_memstats_sys_bytes{instance="$instance"}
+  - go_memstats_heap_sys_bytes{instance="$instance"}
+
+# 3. 观察堆分配速率（bytes/s）
+rate(go_memstats_alloc_bytes_total{instance="$instance"}[5m])
+
+# 4. 观察 GC 频率（次/s）与单位时间 GC 停顿占比（s/s）
+rate(go_gc_duration_seconds_count{instance="$instance"}[5m])
+rate(go_gc_duration_seconds_sum{instance="$instance"}[5m])</code></pre>
+        </div>
+        <p>
+          看图时的判断顺序也很直接：如果第 1 组的异常差额很小，说明内存确实在 Go 堆内，顺着第 2 组看是活跃对象（<code>heap_alloc</code>）、碎片上界（<code>heap_inuse - heap_alloc</code>）还是空闲未归还（<code>heap_idle - heap_released</code>），再抓 heap pprof 定位分配点；如果异常差额持续拉大，且服务没有启用 cgo 或大块 mmap，就可以直接进入下一步查内核 THP。
+        </p>
+
+        <h3 id="sec-verify-thp">第二步：看宿主机 THP 开关与内核计数</h3>
+        <div class="cmd-block">
+          <div class="cmd-head">
+            <span>检查 THP 策略、khugepaged 参数与拆表计数</span>
+            <button class="copy-btn" type="button" data-copy="cat /sys/kernel/mm/transparent_hugepage/enabled&#10;cat /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none&#10;cat /sys/kernel/mm/transparent_hugepage/khugepaged/pages_to_scan&#10;cat /sys/kernel/mm/transparent_hugepage/khugepaged/scan_sleep_millisecs&#10;grep -E 'thp_(collapse_alloc|split_pmd|split_page|deferred_split_page)' /proc/vmstat">复制</button>
+          </div>
+          <pre><code>cat /sys/kernel/mm/transparent_hugepage/enabled
+cat /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none
+cat /sys/kernel/mm/transparent_hugepage/khugepaged/pages_to_scan
+cat /sys/kernel/mm/transparent_hugepage/khugepaged/scan_sleep_millisecs
+grep -E 'thp_(collapse_alloc|split_pmd|split_page|deferred_split_page)' /proc/vmstat</code></pre>
+        </div>
+        <p>
+          如果看到 <code>enabled</code> 为 <code>[always]</code>、<code>max_ptes_none</code> 为 <code>511</code>，且 <code>thp_collapse_alloc</code> 与 <code>thp_split_pmd</code> 都在持续增长，就已经高度符合并发拉锯的特征。
+        </p>
+
+        <h3 id="sec-verify-kpf">第三步：用 <code>/proc/&lt;pid&gt;/pagemap</code> + <code>/proc/kpageflags</code> 实锤“隐身”的物理大页</h3>
+        <p>
+          如前所述，只要 PMD 被拆成了 PTE，<code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code> 就会掉成 0。要确认进程当前 <code>RSS</code> 底层到底有多少物理页帧属于 2 MiB 复合页，可以直接按进程的虚拟地址区间读 <code>/proc/&lt;pid&gt;/pagemap</code> 拿到物理页帧号（PFN），再去查 <code>/proc/kpageflags</code> 的第 22 位（<code>KPF_THP = 1 &lt;&lt; 22</code>，需 <code>root</code> 权限）。
+        </p>
+        <div class="cmd-block">
+          <div class="cmd-head">
+            <span>抽样统计进程最大匿名映射中实际带 KPF_THP 标志的常驻页占比（需 root）</span>
+            <button class="copy-btn" type="button" data-copy="python3 - &lt;&lt;'PY' &lt;PID&gt;&#10;import os, struct, sys&#10;&#10;pid = sys.argv[1]&#10;KPF_THP = 1 &lt;&lt; 22&#10;PAGE_SIZE = os.sysconf('SC_PAGE_SIZE')&#10;&#10;# 找出最大的匿名 rw-p VMA（兼容无名映射与 [anon:...] 命名映射）&#10;vmas = []&#10;with open(f'/proc/{pid}/maps') as f:&#10;    for line in f:&#10;        parts = line.split()&#10;        if parts[1] == 'rw-p' and (len(parts) == 5 or parts[5].startswith('[anon')):&#10;            s, e = (int(x, 16) for x in parts[0].split('-'))&#10;            vmas.append((e - s, s, e))&#10;if not vmas:&#10;    raise SystemExit('no anonymous rw-p VMA found')&#10;vmas.sort(reverse=True)&#10;size, start, end = vmas[0]&#10;&#10;# 每隔 512 页（2 MiB）抽样 1 页，快速估算 KPF_THP 占比&#10;step = 512&#10;present = thp = 0&#10;with open(f'/proc/{pid}/pagemap', 'rb') as pm, open('/proc/kpageflags', 'rb') as kf:&#10;    for vpn in range(start // PAGE_SIZE, end // PAGE_SIZE, step):&#10;        pm.seek(vpn * 8)&#10;        entry = struct.unpack('Q', pm.read(8))[0]&#10;        if (entry &gt;&gt; 63) &amp; 1:  # page present in RAM&#10;            present += 1&#10;            pfn = entry &amp; ((1 &lt;&lt; 55) - 1)&#10;            kf.seek(pfn * 8)&#10;            flags = struct.unpack('Q', kf.read(8))[0]&#10;            if flags &amp; KPF_THP:&#10;                thp += 1&#10;&#10;print(f'VMA: {hex(start)}-{hex(end)} ({size/1024**3:.2f} GiB)')&#10;print(f'sampled_present={present}, kpf_thp={thp} ({(thp/present*100 if present else 0):.2f}%)')&#10;PY">复制</button>
+          </div>
+          <pre><code>python3 - &lt;&lt;'PY' &lt;PID&gt;
+import os, struct, sys
+
+pid = sys.argv[1]
+KPF_THP = 1 &lt;&lt; 22
+PAGE_SIZE = os.sysconf('SC_PAGE_SIZE')
+
+# 找出最大的匿名 rw-p VMA（兼容无名映射与 [anon:...] 命名映射）
+vmas = []
+with open(f'/proc/{pid}/maps') as f:
+    for line in f:
+        parts = line.split()
+        if parts[1] == 'rw-p' and (len(parts) == 5 or parts[5].startswith('[anon')):
+            s, e = (int(x, 16) for x in parts[0].split('-'))
+            vmas.append((e - s, s, e))
+if not vmas:
+    raise SystemExit('no anonymous rw-p VMA found')
+vmas.sort(reverse=True)
+size, start, end = vmas[0]
+
+# 每隔 512 页（2 MiB）抽样 1 页，快速估算 KPF_THP 占比
+step = 512
+present = thp = 0
+with open(f'/proc/{pid}/pagemap', 'rb') as pm, open('/proc/kpageflags', 'rb') as kf:
+    for vpn in range(start // PAGE_SIZE, end // PAGE_SIZE, step):
+        pm.seek(vpn * 8)
+        entry = struct.unpack('Q', pm.read(8))[0]
+        if (entry &gt;&gt; 63) &amp; 1:  # page present in RAM
+            present += 1
+            pfn = entry &amp; ((1 &lt;&lt; 55) - 1)
+            kf.seek(pfn * 8)
+            flags = struct.unpack('Q', kf.read(8))[0]
+            if flags &amp; KPF_THP:
+                thp += 1
+
+print(f'VMA: {hex(start)}-{hex(end)} ({size/1024**3:.2f} GiB)')
+print(f'sampled_present={present}, kpf_thp={thp} ({(thp/present*100 if present else 0):.2f}%)')
+PY</code></pre>
+        </div>
+        <p>
+          典型场景下，哪怕 <code>smaps</code> 里的 <code>AnonHugePages</code> 只占主映射常驻内存的不到 10%，上面这段抽样脚本测出来的 <code>KPF_THP</code> 占比往往会超过 90%。到这里，<code>smaps</code> 里看不到的那十几 GiB 物理内存就对上账了。
+        </p>
+
+        <h3 id="sec-verify-close">第四步：关闭或调整 THP 后的生效边界</h3>
+        <p>
+          对这类 Go 长驻服务，常见处置方式是把宿主机的 THP 设为 <code>madvise</code> 或 <code>never</code>（或调低 <code>khugepaged/max_ptes_none</code>，减少稀疏合并）。这里有一个容易忽略的生效边界：
+        </p>
+        <div class="note-strip warn">
+          <strong>在线关闭 THP 不会立刻让老进程的 RSS 掉下来。</strong>把 <code>/sys/kernel/mm/transparent_hugepage/enabled</code> 改成 <code>never</code> 后，内核只是停止新的大页分配与 <code>khugepaged</code> 合并（<code>thp_collapse_alloc</code> 增量归零）；进程里已经存在的 2 MiB 物理复合页仍会继续常驻，需要重启对应 Go 进程清空存量映射，再在下一次流量高峰后复测 <code>RSS</code> 回落是否正常。
+        </div>
+
+        <h3>排查时顺手避开的三个误判</h3>
+        <ul>
+          <li><strong>把文本 pprof 采样和当成全量存活堆</strong>：直接把 <code>go tool pprof -top</code> 列表前几行加起来，容易漏掉长尾分配点，估算出的存活堆会比 <code>HeapAlloc</code> 小很多，误以为“堆里几乎没东西”。核对总量应以 <code>runtime.MemStats</code> 和完整二进制 heap profile 为准；</li>
+          <li><strong>没看 <code>HeapReleased</code> 就判断“Go 空闲堆没还”</strong>：只看 <code>HeapIdle</code> 很大（例如 26 GiB）容易得出“Go 留着内存不还”的结论，但实际上 <code>HeapIdle</code> 包含 <code>HeapReleased</code>，真正没归还操作系统的只是 <code>HeapIdle - HeapReleased</code>；</li>
+          <li><strong>把高分配速率直接等同于内存不释放</strong>：Go 的短生命周期对象哪怕每秒分配 1–2 GiB，只要能被快速 GC 清扫并复用，<code>RSS</code> 依然可以稳定在很低水平。高分配速率抬高的是 GC CPU 开销，不是 <code>RSS</code> 长期不降的直接原因。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 06 -->
+    <section id="sec-summary">
+      <div class="measure">
+        <h2><span class="sec-idx">06</span><span>小结与参考资料</span></h2>
+        <p>
+          把整条链路压成四句话记下来：
+        </p>
+        <ol>
+          <li>Go 的 <code>runtime.MemStats</code> 记的是虚拟地址账本，正常估算物理占用看 <code>Sys - HeapReleased</code>；一旦 <code>RSS</code> 长期远大于这个值，优先查堆外与内核页管理。</li>
+          <li>在 Linux <code>THP = always</code> 且 <code>max_ptes_none = 511</code> 下，<code>khugepaged</code> 会把 Go <code>MADV_DONTNEED</code> 释放后留下的稀疏 2 MiB 区间重新合并并填满物理零页，以约 <code>1.6 MiB/s</code> 的默认扫描速率把 <code>RSS</code> 匀速推高。</li>
+          <li>Go 按 8 KiB 等小粒度归还内存时触发 PMD 拆表（<code>thp_split_pmd</code>），让 <code>smaps AnonHugePages</code> 归零，但同大页内其余被填零的 4 KiB PTE 仍留在 <code>RSS</code> 中；核验底层真实大页占比需要看 <code>/proc/kpageflags</code> 的 <code>KPF_THP</code> 位。</li>
+          <li><code>deferred_split</code> 抬高的是 cgroup 匿名内存而不是进程 <code>RSS</code>；在线关闭 THP 只阻止增量合并，存量物理大页需要重启进程后才能清空。</li>
+        </ol>
+        <p>
+          本文只覆盖了 Linux x86_64 下 Go <code>MADV_DONTNEED</code> 与透明大页交互这一条路径，不涉及 cgo 内存泄漏、Go 1.12–1.15 时期默认 <code>MADV_FREE</code> 导致的延迟回收，以及 glibc <code>malloc</code> arena 碎片等其他场景。
+        </p>
+        <h3>参考资料</h3>
+        <ul>
+          <li>Linux Kernel Documentation: <a href="https://docs.kernel.org/admin-guide/mm/transhuge.html" target="_blank" rel="noopener">Transparent Hugepage Support</a>（<code>enabled</code>、<code>khugepaged</code>、<code>max_ptes_none</code> 与 <code>deferred_split</code> 说明）</li>
+          <li>Linux Kernel Documentation: <a href="https://docs.kernel.org/admin-guide/mm/pagemap.html" target="_blank" rel="noopener">Examining Process Page Tables</a>（<code>/proc/&lt;pid&gt;/pagemap</code> 与 <code>/proc/kpageflags</code> <code>KPF_THP</code> 位定义）</li>
+          <li>Go Runtime 源码：<a href="https://pkg.go.dev/runtime#MemStats" target="_blank" rel="noopener">runtime.MemStats 文档</a> 与 <code>runtime/mgcscavenge.go</code>（<code>sysUnused</code> / <code>MADV_DONTNEED</code> 归还逻辑）</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="post-footer">
+      <div>2026-12-15 · Tags: <a href="/tags/Go/">Go</a>, <a href="/tags/%E8%BF%90%E7%BB%B4/">运维</a></div>
+      <div class="footer-links">
+        <a href="/">← 返回首页</a>
+        <a href="/archives/">归档</a>
+        <a href="#top">回到顶部 ↑</a>
+      </div>
+    </footer>
+  </article>
+</div>
+
+<script>
+(function() {
+  // Theme toggle
+  const root = document.documentElement;
+  const toggleBtn = document.getElementById('themeToggle');
+  const saved = localStorage.getItem('lfn-theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  function applyTheme(t) {
+    if (t === 'dark') {
+      root.setAttribute('data-theme', 'dark');
+      toggleBtn.textContent = '浅色模式';
+    } else {
+      root.removeAttribute('data-theme');
+      toggleBtn.textContent = '深色模式';
+    }
+  }
+  applyTheme(saved || (prefersDark ? 'dark' : 'light'));
+  toggleBtn.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('lfn-theme', next);
+    applyTheme(next);
+  });
+
+  // Figure 1: Dual-layer Memory Ledger interactivity
+  const LEDGER_INFO = {
+    all: {
+      badge: '总览',
+      bg: 'var(--blue-soft)', color: 'var(--blue)',
+      title: '点击上方按钮或图中任意区块，查看各口径的统计主体与差异',
+      desc: '上层是 Go 分配器在用户态维护的虚拟地址账本，下层是 Linux 内核按页表项（PMD / PTE）和物理页帧统计的真实 RAM 占用。正常情况下 <code>RSS ≈ Sys - HeapReleased</code>；当右侧红色区块（拆表后的物理 THP）膨胀时，<code>RSS</code> 会远大于 Go 估算值，同时 <code>smaps AnonHugePages</code> 依然很小。'
+    },
+    Sys: {
+      badge: 'Go · Sys / HeapSys',
+      bg: 'var(--blue-soft)', color: 'var(--blue)',
+      title: '向操作系统累计申请的虚拟地址空间总和（Prometheus: go_memstats_sys_bytes）',
+      desc: '<code>Sys = HeapSys + StackSys + GCSys + MSpanSys + MCacheSys + BuckHashSys + OtherSys</code>。Go 归还内存时只退物理页、保留虚拟地址以便复用，因此经历一次流量高峰后，<code>Sys</code> 通常会停在历史高水位不下降。'
+    },
+    HeapAlloc: {
+      badge: 'Go · HeapAlloc / HeapInuse',
+      bg: 'var(--blue-soft)', color: 'var(--blue)',
+      title: '活跃堆对象与使用中 mspan 内部空余（go_memstats_heap_alloc_bytes / heap_inuse_bytes）',
+      desc: '<code>HeapAlloc</code> 是当前已分配出来的堆对象字节数（含刚失活、待 GC 清扫的对象）；<code>HeapInuse</code> 是包含这些对象的所有 <code>mspan</code> 总字节数。两者差值 <code>HeapInuse - HeapAlloc</code> 是 span 内部空余，代表堆内碎片的上界。'
+    },
+    HeapReleased: {
+      badge: 'Go · HeapReleased / HeapIdle',
+      bg: 'var(--blue-soft)', color: 'var(--blue)',
+      title: '已通知内核回收物理页的虚拟区间（go_memstats_heap_released_bytes）',
+      desc: '<code>HeapIdle</code> 是完全空闲的 <code>mspan</code> 总和，其中 Go 已调用 <code>madvise(MADV_DONTNEED)</code> 归还物理页（或新映射尚未使用）的部分记为 <code>HeapReleased</code>。Go 认为这部分不再占用 RAM，因此用 <code>Sys - HeapReleased</code> 估算自身物理占用。'
+    },
+    RSS: {
+      badge: 'Linux · RSS',
+      bg: 'var(--amber-soft)', color: 'var(--amber)',
+      title: '进程页表中实际映射到物理 RAM 的常驻内存（process_resident_memory_bytes / /proc/pid/status VmRSS）',
+      desc: '由 Linux 内核按当前有效页表项（包括普通 4 KiB PTE、2 MiB PMD，以及 PMD 拆表后仍保持映射的 4 KiB PTE）统计。只要 <code>khugepaged</code> 把已释放空洞填零并写回页表，这些零页就会直接计入 <code>RSS</code>。'
+    },
+    AnonHugePages: {
+      badge: 'Linux · smaps AnonHugePages',
+      bg: 'var(--blue-soft)', color: 'var(--blue)',
+      title: '仅统计当前仍按 2 MiB PMD 整页映射的匿名透明大页（/proc/pid/smaps）',
+      desc: '一旦 Go 对 2 MiB 大页内部的任意 8 KiB 子区间调用 <code>MADV_DONTNEED</code>，内核就会把 PMD 拆成 512 条 PTE，该 2 MiB 区域立刻从 <code>AnonHugePages</code> 里归零——这是单看 <code>smaps</code> 容易漏判 THP 的原因。'
+    },
+    KPF_THP: {
+      badge: 'Linux · /proc/kpageflags KPF_THP',
+      bg: 'var(--red-soft)', color: 'var(--red)',
+      title: '物理页帧级标志位（bit 22），直接识别底层是否属于 2 MiB 物理复合页',
+      desc: '即使页表层已经从 PMD 拆成了 4 KiB PTE，只要底层 2 MiB 物理复合页尚未真正拆分，其余仍映射的 PTE 指向的物理页帧依然带有 <code>KPF_THP</code> 标志。通过 <code>/proc/pid/pagemap</code> + <code>/proc/kpageflags</code> 可以把“隐身”的物理大页全部找出来。'
+    },
+    deferred_split: {
+      badge: 'Linux · deferred_split',
+      bg: 'var(--amber-soft)', color: 'var(--amber)',
+      title: '已解除 PTE 映射但物理复合页尚未拆分的延迟回收队列',
+      desc: '被 <code>MADV_DONTNEED</code> 解除映射的那几条 4 KiB PTE 已经从进程 <code>RSS</code> 中扣除，但因同属 2 MiB 物理复合页，物理页帧暂未归还给伙伴系统，仍计入 cgroup 匿名内存，直到系统内存紧张触发回收时才真正拆散。'
+    }
+  };
+
+  function renderLedger(term) {
+    const info = LEDGER_INFO[term] || LEDGER_INFO.all;
+    document.querySelectorAll('#ledgerTabs .stage-btn').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.term === term);
+    });
+    document.querySelectorAll('#ledgerSvg .ledger-region').forEach(g => {
+      if (term === 'all') {
+        g.classList.remove('is-dim');
+      } else {
+        g.classList.toggle('is-dim', g.dataset.term !== term);
+      }
+    });
+    const badge = document.getElementById('ledgerBadge');
+    badge.textContent = info.badge;
+    badge.style.background = info.bg;
+    badge.style.color = info.color;
+    document.getElementById('ledgerTitle').textContent = info.title;
+    document.getElementById('ledgerDesc').innerHTML = info.desc;
+  }
+
+  document.querySelectorAll('#ledgerTabs .stage-btn').forEach(b => {
+    b.addEventListener('click', () => renderLedger(b.dataset.term));
+  });
+  document.querySelectorAll('#ledgerSvg .ledger-region').forEach(g => {
+    g.addEventListener('click', () => renderLedger(g.dataset.term));
+  });
+
+  // Figure 2: 2 MiB THP Collapse & Split 4-step Simulator
+  // 64 cells = 16 cols x 4 rows (each cell = 32 KiB = 8 x 4 KiB pages)
+  const ACTIVE_IDX = new Set([2, 11, 21, 37, 50, 61]); // 6 active cells = 192 KiB
+  const FREED_C_IDX = new Set([21]); // 1 cell freed by MADV_DONTNEED in step C
+  const FREED_D_IDX = new Set([11, 21, 50]); // 3 cells freed in step D
+
+  const THP_STEPS = [
+    {
+      badge: '状态 A · 峰值后稀疏空闲',
+      bg: 'var(--green-soft)', color: 'var(--green)',
+      title: 'Go 调用 MADV_DONTNEED 后，2 MiB 区间只剩少量活跃 4 KiB 页',
+      desc: '业务高峰过去后，Go 保留了这段 2 MiB 虚拟地址空间，但对其中的空闲 span 调用了 <code>MADV_DONTNEED</code>。此时仅有少量 4 KiB PTE 映射到物理内存（蓝色实格），其余绝大部分虚拟页都是未映射空洞（虚线空格），<code>RSS</code> 与 Go 账本基本一致。',
+      ptLabel: '6 条活跃映射（4 KiB PTE）· 其余 58 格未映射',
+      ptType: '4 KiB PTE',
+      ptColor: 'var(--green)',
+      cellState: (i) => ACTIVE_IDX.has(i) ? 'active' : 'hole',
+      stats: [
+        { k: '页表映射', v: '4 KiB PTE', s: '稀疏映射' },
+        { k: '进程 RSS', v: '192 KiB', s: '贴近 Go 估算' },
+        { k: 'AnonHugePages', v: '0 KiB', s: '无 PMD 大页' },
+        { k: '物理 KPF_THP', v: '0 KiB', s: '普通 4 KiB 页' },
+        { k: 'cgroup 计费', v: '192 KiB', s: '与 RSS 一致' }
+      ]
+    },
+    {
+      badge: '状态 B · khugepaged 合并填零',
+      bg: 'var(--amber-soft)', color: 'var(--amber)',
+      title: '空洞数 ≤ max_ptes_none (511)，khugepaged 把整块 2 MiB 合并并填满零页',
+      desc: '在 <code>THP = always</code> 下，<code>khugepaged</code> 扫描到这片 2 MiB 区间至少有 1 个活跃页，于是申请 1 个完整 2 MiB 物理复合页，把活跃数据拷贝过去，并把其余 58 个原本已释放的空洞<strong>全部填上物理零页</strong>（琥珀色格），页表升级为 1 条 2 MiB PMD。<code>RSS</code> 直接从 192 KiB 涨到 2,048 KiB，而 Go 的 <code>HeapReleased</code> 账本不会同步变化。',
+      ptLabel: '1 条 2 MiB PMD（PSE=1）覆盖全部 64 格',
+      ptType: '2 MiB PMD',
+      ptColor: 'var(--amber)',
+      cellState: (i) => ACTIVE_IDX.has(i) ? 'active' : 'zero',
+      stats: [
+        { k: '页表映射', v: '1 × 2 MiB PMD', s: '刚完成合并' },
+        { k: '进程 RSS', v: '2,048 KiB', s: '零页计入 RSS' },
+        { k: 'AnonHugePages', v: '2,048 KiB', s: 'smaps 可见' },
+        { k: '物理 KPF_THP', v: '2,048 KiB', s: '2 MiB 复合页' },
+        { k: 'cgroup 计费', v: '2,048 KiB', s: '整块 2 MiB' }
+      ]
+    },
+    {
+      badge: '状态 C · MADV_DONTNEED 拆页表',
+      bg: 'var(--red-soft)', color: 'var(--red)',
+      title: 'Go 释放一小块空闲 span，触发 split_huge_pmd，AnonHugePages 归零',
+      desc: '当其中一个局部 span（红色虚线格）变空并被 Go 调用 <code>MADV_DONTNEED</code> 时，内核把 1 条 PMD 拆回 512 条 4 KiB PTE（<code>thp_split_pmd + 1</code>），只解除这一小块的映射。<strong>这一刻 <code>smaps AnonHugePages</code> 直接归 0</strong>；但其余 63 格（包括 58 格被填进去的零页）仍挂在 PTE 上，继续留在 <code>RSS</code> 与 <code>KPF_THP</code> 里。被解除的那一格进入 <code>deferred_split</code>，从 <code>RSS</code> 扣减但仍占 cgroup。',
+      ptLabel: 'PMD 已拆为 4 KiB PTE（63 格仍映射，1 格已解除）',
+      ptType: 'Split PTE',
+      ptColor: 'var(--red)',
+      cellState: (i) => FREED_C_IDX.has(i) ? 'deferred' : (ACTIVE_IDX.has(i) ? 'active' : 'zero'),
+      stats: [
+        { k: '页表映射', v: '4 KiB PTE', s: 'PMD 已拆分' },
+        { k: '进程 RSS', v: '2,016 KiB', s: '仅扣减 32 KiB' },
+        { k: 'AnonHugePages', v: '0 KiB', s: 'smaps 看不到' },
+        { k: '物理 KPF_THP', v: '2,016 KiB', s: 'pagemap 可见子页' },
+        { k: 'cgroup 计费', v: '2,048 KiB', s: '含 deferred_split' }
+      ]
+    },
+    {
+      badge: '状态 D · 并发拉锯稳态',
+      bg: 'var(--red-soft)', color: 'var(--red)',
+      title: '合与拆反复交替：smaps 看着几乎没大页，物理内存却被拆表 THP 占满',
+      desc: '在持续运行的进程里，Go 的清扫归还与 <code>khugepaged</code> 的周期扫描并发进行：部分块刚合并完又被拆表，更多块长期停在“拆表后 PTE 映射 + 大量零页常驻 + 少量 <code>deferred_split</code>”的状态。宏观上看，就是 <code>AnonHugePages</code> 数值很小、<code>RSS</code> 远高于 <code>Sys - HeapReleased</code>、<code>cgroup</code> 甚至高于 <code>RSS</code>，而 <code>KPF_THP</code> 抽样接近 90%+。',
+      ptLabel: '长期停留在 Split PTE + deferred_split 混合态',
+      ptType: 'Split PTE',
+      ptColor: 'var(--red)',
+      cellState: (i) => FREED_D_IDX.has(i) ? 'deferred' : (ACTIVE_IDX.has(i) ? 'active' : 'zero'),
+      stats: [
+        { k: '页表映射', v: '4 KiB PTE', s: '大量 thp_split_pmd' },
+        { k: '进程 RSS', v: '1,952 KiB', s: '零页持续常驻' },
+        { k: 'AnonHugePages', v: '0 KiB', s: '仅极少数未拆块可见' },
+        { k: '物理 KPF_THP', v: '1,952 KiB', s: 'pagemap 可见子页' },
+        { k: 'cgroup 计费', v: '2,048 KiB', s: '高于进程 RSS' }
+      ]
+    }
+  ];
+
+  function renderThpStep(idx) {
+    const s = THP_STEPS[idx];
+    if (!s) return;
+    document.querySelectorAll('#thpTabs .stage-btn').forEach(b => {
+      b.classList.toggle('is-active', Number(b.dataset.step) === idx);
+    });
+
+    const svg = document.getElementById('thpSvg');
+    let out = '<rect x="0" y="0" width="840" height="278" fill="var(--svg-bg)" />';
+
+    // Page Table Bar (Top)
+    out += `<rect x="20" y="14" width="800" height="44" rx="6" fill="var(--svg-panel)" stroke="${s.ptColor}" stroke-width="1.5" />`;
+    out += `<text x="34" y="34" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="11.5" font-weight="700" fill="${s.ptColor}">页表层：${s.ptType}</text>`;
+    out += `<text x="34" y="50" font-size="11.5" fill="var(--ink-2)">${s.ptLabel}</text>`;
+
+    // Connector lines
+    out += `<line x1="220" y1="58" x2="220" y2="76" stroke="${s.ptColor}" stroke-width="1.4" stroke-dasharray="3 2" />`;
+    out += `<line x1="620" y1="58" x2="620" y2="76" stroke="${s.ptColor}" stroke-width="1.4" stroke-dasharray="3 2" />`;
+
+    // 2 MiB Grid Container
+    const compoundBorder = idx === 0 ? 'var(--rule-strong)' : 'var(--red)';
+    const compoundLabel = idx === 0
+      ? '虚拟地址区间：2 MiB（由独立 4 KiB 物理页离散支撑）'
+      : '虚拟地址区间：2 MiB（底层绑定为同一个 2 MiB 物理复合页，KPF_THP = 1）';
+    out += `<rect x="20" y="76" width="800" height="156" rx="8" fill="var(--svg-panel)" stroke="${compoundBorder}" stroke-width="${idx === 0 ? 1.2 : 1.6}" />`;
+    out += `<text x="34" y="96" font-size="11.5" font-weight="700" fill="${idx === 0 ? 'var(--ink-2)' : 'var(--red)'}">${compoundLabel}</text>`;
+
+    // 16 x 4 grid
+    const cols = 16, rows = 4;
+    const gx = 34, gy = 108, cw = 44, ch = 22, gap = 4.5;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        const x = gx + c * (cw + gap);
+        const y = gy + r * (ch + gap);
+        const st = s.cellState(i);
+        let fill = 'var(--svg-bg)', stroke = 'var(--rule-strong)', dash = '3 2', txt = '', txtAttr = 'fill="var(--ink-muted)"';
+        if (st === 'active') {
+          fill = 'var(--blue)'; stroke = 'var(--blue)'; dash = ''; txt = '活'; txtAttr = 'class="cell-active-text"';
+        } else if (st === 'zero') {
+          fill = 'var(--amber-soft)'; stroke = 'var(--amber)'; dash = ''; txt = '0'; txtAttr = 'fill="var(--amber)"';
+        } else if (st === 'deferred') {
+          fill = 'var(--red-soft)'; stroke = 'var(--red)'; dash = '3 2'; txt = '拆'; txtAttr = 'fill="var(--red)"';
+        }
+        out += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cw}" height="${ch}" rx="3" fill="${fill}" stroke="${stroke}" stroke-width="1.2"${dash ? ` stroke-dasharray="${dash}"` : ''} />`;
+        if (txt) {
+          out += `<text x="${(x + cw / 2).toFixed(1)}" y="${(y + 15).toFixed(1)}" text-anchor="middle" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="10.5" font-weight="700" ${txtAttr}>${txt}</text>`;
+        }
+      }
+    }
+
+    // Legend row at bottom
+    const ly = 252;
+    out += `<rect x="20" y="${ly - 10}" width="14" height="12" rx="2" fill="var(--blue)" />`;
+    out += `<text x="40" y="${ly}" font-size="11.5" fill="var(--ink-2)">活跃堆页（计入 Go HeapAlloc 与 RSS）</text>`;
+
+    out += `<rect x="276" y="${ly - 10}" width="14" height="12" rx="2" fill="var(--svg-bg)" stroke="var(--rule-strong)" stroke-dasharray="3 2" />`;
+    out += `<text x="296" y="${ly}" font-size="11.5" fill="var(--ink-2)">已释放空洞（不占 RSS）</text>`;
+
+    out += `<rect x="454" y="${ly - 10}" width="14" height="12" rx="2" fill="var(--amber-soft)" stroke="var(--amber)" />`;
+    out += `<text x="474" y="${ly}" font-size="11.5" fill="var(--ink-2)">被填零页（计入 RSS）</text>`;
+
+    out += `<rect x="618" y="${ly - 10}" width="14" height="12" rx="2" fill="var(--red-soft)" stroke="var(--red)" stroke-dasharray="3 2" />`;
+    out += `<text x="638" y="${ly}" font-size="11.5" fill="var(--ink-2)">deferred_split（仅占 cgroup）</text>`;
+
+    svg.innerHTML = out;
+
+    // Metrics strip
+    document.getElementById('thpStats').innerHTML = s.stats.map(st =>
+      `<div class="sim-stat"><div class="sim-stat-k">${st.k}</div><div class="sim-stat-v">${st.v}</div><div class="sim-stat-s">${st.s}</div></div>`
+    ).join('');
+
+    const badge = document.getElementById('thpBadge');
+    badge.textContent = s.badge;
+    badge.style.background = s.bg;
+    badge.style.color = s.color;
+    document.getElementById('thpTitle').textContent = s.title;
+    document.getElementById('thpDesc').innerHTML = s.desc;
+  }
+
+  document.querySelectorAll('#thpTabs .stage-btn').forEach(b => {
+    b.addEventListener('click', () => renderThpStep(Number(b.dataset.step)));
+  });
+  renderThpStep(0);
+
+  // Copy buttons
+  document.querySelectorAll('.copy-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      const txt = b.getAttribute('data-copy');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => {
+          b.textContent = '已复制';
+          setTimeout(() => { b.textContent = '复制'; }, 1400);
+        });
+      }
+    });
+  });
+
+  // Scroll-spy TOC
+  const tocLinks = Array.from(document.querySelectorAll('#tocList a'));
+  const tocTargets = tocLinks
+    .map(a => ({ link: a, el: document.querySelector(a.getAttribute('href')) }))
+    .filter(x => x.el);
+
+  function syncToc() {
+    const offset = 110;
+    let cur = tocTargets[0];
+    for (const item of tocTargets) {
+      if (item.el.getBoundingClientRect().top <= offset) cur = item;
+    }
+    tocLinks.forEach(a => a.classList.remove('active'));
+    if (cur) cur.link.classList.add('active');
+  }
+  window.addEventListener('scroll', syncToc, { passive: true });
+  syncToc();
+})();
+</script>
+</body>
+</html>
