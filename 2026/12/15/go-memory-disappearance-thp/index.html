@@ -552,20 +552,21 @@
   <aside class="sidebar" aria-label="文档目录">
     <nav id="tocList">
       <div class="nav-part">
-        <div class="nav-part-title">一、机制与原理</div>
-        <a class="nav-link active" href="#top">概述与现象</a>
-        <a class="nav-link" href="#sec-ledgers">01 两本独立的账</a>
-        <a class="nav-link" href="#sec-khugepaged">02 khugepaged 合并填零</a>
-        <a class="nav-link" href="#sec-split">03 AnonHugePages 隐身</a>
-        <a class="nav-link" href="#sec-deferred">04 deferred_split 边界</a>
+        <div class="nav-part-title">机制与原理</div>
+        <a class="nav-link active" href="#top">问题现象</a>
+        <a class="nav-link" href="#sec-ledgers">01 内存账本与物理页帧</a>
+        <a class="nav-link" href="#sec-khugepaged">02 khugepaged 与 max_ptes_none</a>
+        <a class="nav-link" href="#sec-split">03 PMD 拆表与 AnonHugePages</a>
+        <a class="nav-link" href="#sec-deferred">04 deferred_split 的边界</a>
       </div>
       <div class="nav-part">
-        <div class="nav-part-title">二、现场核验与总结</div>
-        <a class="nav-link" href="#sec-verify">05 现场怎么把账对上</a>
-        <a class="nav-link nav-sublink" href="#sec-verify-prom">原始指标与 PromQL</a>
-        <a class="nav-link nav-sublink" href="#sec-verify-thp">THP 开关与内核计数</a>
-        <a class="nav-link nav-sublink" href="#sec-verify-kpf">KPF_THP 物理页抽样</a>
-        <a class="nav-link nav-sublink" href="#sec-verify-close">关闭 THP 边界与误判</a>
+        <div class="nav-part-title">排查与总结</div>
+        <a class="nav-link" href="#sec-verify">05 指标与现场排查</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-prom">Prometheus 指标与 PromQL</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-thp">宿主机 THP 与内核计数</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-kpf">kpageflags 物理页抽样</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-close">关闭 THP 的生效边界</a>
+        <a class="nav-link nav-sublink" href="#sec-verify-pitfalls">常见误判</a>
         <a class="nav-link" href="#sec-summary">06 小结与参考资料</a>
       </div>
     </nav>
@@ -579,12 +580,12 @@
         一个长期运行的 Go 服务在经历一次内存高峰后，业务流量很快恢复了平稳：<code>HeapAlloc</code> 从 30 GiB 掉回 3 GiB 左右，<code>Sys</code> 停在 32 GiB，<code>HeapReleased</code> 升到了 26 GiB。按 Go 运行时自己的账本算，进程当前应该只占约 <code>Sys - HeapReleased = 6 GiB</code> 物理内存；但操作系统监控里的 <code>RSS</code> 在短暂回落到 10 GiB 之后，在业务平稳的几个小时里又按大约 <code>1.5 MiB/s</code> 的速率匀速往回涨，一路停在了 24 GiB。
       </p>
       <p>
-        怀疑透明大页（THP）后去查 <code>/proc/&lt;pid&gt;/smaps</code>，里面的 <code>AnonHugePages</code> 又只有不到 2 GiB。那多出来的十几 GiB 内存，在 Go 的账本里已经“还给系统了”，在 <code>smaps</code> 的大页统计里也“看不见”，但在 <code>RSS</code> 里依然计入物理占用。顺着这个现象往下追，有几个问题需要逐一理清：
+        怀疑透明大页（THP）后去查 <code>/proc/&lt;pid&gt;/smaps</code>，里面的 <code>AnonHugePages</code> 又只有不到 2 GiB。那多出来的十几 GiB 内存，在 Go 的账本里已经归还给系统，在 <code>smaps</code> 的大页统计里也没有体现，但在 <code>RSS</code> 里依然计入物理占用。顺着这个现象往下追，有几个问题需要逐一理清：
       </p>
       <ul>
         <li>Go 的 <code>runtime.MemStats</code>（<code>Sys</code>、<code>HeapSys</code>、<code>HeapInuse</code>、<code>HeapAlloc</code>、<code>HeapIdle</code>、<code>HeapReleased</code>）和 Linux 的 <code>RSS</code>、<code>AnonHugePages</code> 分别按什么维度记账，为什么正常情况下 <code>Sys - HeapReleased ≈ RSS</code>，但有时会差出十几 GiB；</li>
         <li>Go 已经通过 <code>madvise(MADV_DONTNEED)</code> 通知内核回收物理页，为什么在宿主机开启 <code>THP = always</code> 时，<code>RSS</code> 还会在业务平稳期匀速反向爬升；</li>
-        <li>既然底层确实和大页有关，为什么 <code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code> 只有 1–2 GiB，大页统计怎么会“隐身”；</li>
+        <li>既然底层确实和大页有关，为什么 <code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code> 只有 1–2 GiB，没有反映底层大页占用；</li>
         <li>排查 THP 时经常被提到的 <code>deferred_split</code>，到底影响的是进程 <code>RSS</code>，还是 cgroup 内存统计；</li>
         <li>遇到同类现象时，怎样用 <code>/proc/&lt;pid&gt;/pagemap</code> 与 <code>/proc/kpageflags</code> 验证物理页真实类型，以及关闭 THP 后的生效边界是什么。</li>
       </ul>
@@ -594,7 +595,7 @@
     <!-- Section 01 -->
     <section id="sec-ledgers">
       <div class="measure">
-        <h2><span class="sec-idx">01</span><span>两本独立的账：Go 虚拟地址账本与 Linux 物理页帧</span></h2>
+        <h2><span class="sec-idx">01</span><span>Go 内存账本与 Linux 物理页帧</span></h2>
         <p>
           排查 Go 内存时最容易混在一起的，是把用户态分配器的虚拟地址账本，当成了操作系统里的物理内存占用。
         </p>
@@ -777,16 +778,16 @@
     <!-- Section 02 -->
     <section id="sec-khugepaged">
       <div class="measure">
-        <h2><span class="sec-idx">02</span><span>业务平稳后 RSS 为什么匀速回涨：<code>khugepaged</code> 与 <code>max_ptes_none=511</code></span></h2>
+        <h2><span class="sec-idx">02</span><span><code>khugepaged</code> 与 <code>max_ptes_none</code></span></h2>
         <p>
           先看清 Go 归还内存做了什么。在 Go 1.16 及之后的 Linux 版本上，后台清道夫（<code>scavenger</code>）发现某个 <code>mspan</code> 长期空闲后，会调用：
         </p>
         <div class="cmd-block">
-          <div class="cmd-head"><span>Go runtime/sys_linux_amd64.s（sysUnused 语义）</span></div>
+          <div class="cmd-head"><span>Go runtime/mem_linux.go（sysUnused 语义）</span></div>
           <pre><code>madvise(addr, n, MADV_DONTNEED)</code></pre>
         </div>
         <p>
-          <code>MADV_DONTNEED</code> 的效果很直接：内核立即解除这段虚拟地址对应的页表映射，回收底层的匿名物理页，并立刻从进程 <code>RSS</code> 中扣减。下次进程如果再次访问这段虚拟地址，内核会按缺页异常重新分配清零后的物理页。所以，高峰过后 Go 调用完 <code>MADV_DONTNEED</code>，<code>Sys</code> 停在 32 GiB 不动，<code>RSS</code> 确实先正常回落到了 10 GiB 左右。
+          <code>MADV_DONTNEED</code> 的效果很直接：内核立即解除这段虚拟地址对应的页表映射，回收底层的匿名物理页，并立刻从进程 <code>RSS</code> 中扣减。下次进程如果再次访问这段虚拟地址，内核会按缺页异常重新分配清零后的物理页。所以，高峰过后 Go 调用完 <code>MADV_DONTNEED</code>，<code>Sys</code> 停在 32 GiB 不动，<code>RSS</code> 先回落到了 10 GiB 左右（略高于 <code>Sys - HeapReleased = 5.9 GiB</code>，因为高峰期已有部分区域分配为大页，加上进程代码段与堆外映射占用）。
         </p>
         <p>
           问题出在接下来的几小时里。这 32 GiB 的虚拟地址空间没有被 <code>munmap</code>，它依然挂在进程的 VMA（虚拟内存区域）里，里面大约有 26 GiB 是已经释放掉的空洞，零散夹杂着 3–4 GiB 仍然活跃的堆对象。
@@ -820,9 +821,9 @@
     <!-- Section 03 -->
     <section id="sec-split">
       <div class="measure">
-        <h2><span class="sec-idx">03</span><span><code>AnonHugePages</code> 为什么会“隐身”：合并与拆表的并发拉锯</span></h2>
+        <h2><span class="sec-idx">03</span><span>PMD 拆表与 <code>AnonHugePages</code></span></h2>
         <p>
-          顺着上一节的逻辑，按理说如果 <code>RSS</code> 里多出来的十几 GiB 都是 <code>khugepaged</code> 合并出来的 2 MiB 透明大页，那去查 <code>/proc/&lt;pid&gt;/smaps</code>，里面的 <code>AnonHugePages</code> 应该也高达十几 GiB 才对。为什么实测下来 <code>AnonHugePages</code> 往往只有 1–2 GiB，让人误以为“不是 THP 的问题”？
+          如果多出来的十几 GiB 均来自 <code>khugepaged</code> 合并的 2 MiB 透明大页，<code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code> 按理也应接近该规模，但实测往往只有 1–2 GiB。
         </p>
         <p>
           原因在于 <strong><code>AnonHugePages</code> 只统计页表层，不统计物理页帧层</strong>。在 Linux 内核的 <code>smaps</code> 统计里，只有当前仍然通过 1 条 2 MiB PMD（Page Middle Directory，带大页标志位）映射的区域，才会计入 <code>AnonHugePages</code>。
@@ -849,7 +850,7 @@
       <!-- Figure 2: Interactive 2 MiB THP Collapse & Split Simulator -->
       <div class="figure">
         <div class="figure-bar">
-          <span class="figure-caption-top">图 2 · 同一块 2 MiB 虚拟地址空间的「合与拆」4 步状态变化</span>
+          <span class="figure-caption-top">图 2 · 2 MiB 区间 THP 合并与拆表状态</span>
           <div class="stage-tabs" id="thpTabs" role="tablist">
             <button class="stage-btn is-active" type="button" data-step="0">A. 峰值后稀疏空闲</button>
             <button class="stage-btn" type="button" data-step="1">B. khugepaged 合并填零</button>
@@ -875,7 +876,7 @@
     <!-- Section 04 -->
     <section id="sec-deferred">
       <div class="measure">
-        <h2><span class="sec-idx">04</span><span><code>deferred_split</code> 的边界：影响 cgroup，不直接抬高 RSS</span></h2>
+        <h2><span class="sec-idx">04</span><span><code>deferred_split</code> 的边界</span></h2>
         <p>
           网上讨论 Go 与 THP 的文章里，经常能看到一种说法：“因为 <code>MADV_DONTNEED</code> 只触发了 <code>deferred_split</code>，物理大页没拆，所以进程 <code>RSS</code> 降不下来。” 这个归因把两个层面混在一起了，实际排障时有必要划清界限。
         </p>
@@ -887,14 +888,14 @@
           <li><strong>物理页帧层（延迟拆分）</strong>：底层这个 2 MiB 物理复合页里还有 510 个子页在被映射着，内核为了避免在热路径上做昂贵的物理复合页拆分，只是把这个 2 MiB 复合页挂进 <code>deferred_split</code> 链表，等系统全局内存紧张、触发内存回收（reclaim）时再真正把它拆成独立的 4 KiB 物理页并释放那 2 个已解除映射的子页。</li>
         </ul>
         <p>
-          因此，这 2 个已解除映射的子页虽然不再计入进程 <code>RSS</code>，但因为整块 2 MiB 物理复合页仍归属在原 cgroup 下，它们<strong>依然计入 cgroup 的匿名内存（如 cgroup v2 的 <code>memory.current</code> / <code>anon</code> 或 cgroup v1 的 <code>inactive_anon</code>）</strong>。如果一个 2 MiB 大页后来陆续被 Go 释放了 400 个 4 KiB 子页，只剩 112 个子页还映射着，你会看到：
+          因此，这 2 个已解除映射的子页虽然不再计入进程 <code>RSS</code>，但因为整块 2 MiB 物理复合页仍归属在原 cgroup 下，它们<strong>依然计入 cgroup 的匿名内存（如 cgroup v2 的 <code>memory.current</code> / <code>anon</code> 或 cgroup v1 的 <code>memory.usage_in_bytes</code> / <code>rss</code>）</strong>。如果一个 2 MiB 大页后来陆续被 Go 释放了 400 个 4 KiB 子页，只剩 112 个子页还映射着，你会看到：
         </p>
         <ul>
           <li>这 400 个已释放子页确实从 <code>RSS</code> 里扣掉了；</li>
           <li>但 cgroup 内存统计仍按完整的 2 MiB 计费，于是出现 <code>cgroup 内存 &gt; 进程 RSS</code>。</li>
         </ul>
         <p>
-          也就是说，<strong>把 <code>RSS</code> 从 10 GiB 推回 24 GiB 的主因是 <code>khugepaged</code> 合并填零</strong>（它重新建立了几百条指向零页的 PTE，直接写进了进程页表）；而 <strong><code>deferred_split</code> 解释的是“为什么 cgroup 内存比 <code>RSS</code> 还要高出一截”</strong>。把四个统计口径放进一张表里，区别会很清楚：
+          也就是说，<strong>把 <code>RSS</code> 从 10 GiB 推回 24 GiB 的主因是 <code>khugepaged</code> 合并填零</strong>（它重新建立了几百条指向零页的 PTE，直接写进了进程页表）；而 <strong><code>deferred_split</code> 解释的是“为什么 cgroup 内存比 <code>RSS</code> 还要高出一截”</strong>。四种页面状态在各统计口径下的归属如下：
         </p>
       </div>
 
@@ -946,12 +947,12 @@
     <!-- Section 05 -->
     <section id="sec-verify">
       <div class="measure">
-        <h2><span class="sec-idx">05</span><span>现场怎么把账对上：核验命令、<code>KPF_THP</code> 实测与常见误判</span></h2>
+        <h2><span class="sec-idx">05</span><span>指标与现场排查</span></h2>
         <p>
-          线上遇到 Go 进程 <code>RSS</code> 居高不下时，按“先分清 Go 堆内还是内核/堆外 → 再查 THP 配置与拆表计数 → 最后用物理页标志实锤”的顺序，几分钟就能把账对清。
+          线上遇到 Go 进程 <code>RSS</code> 居高不下时，可以按以下顺序逐步确认：先对照 Prometheus 指标区分问题在堆内还是内核/堆外，再看宿主机 THP 配置与拆表计数，最后通过物理页标志确认底层大页占比。
         </p>
 
-        <h3 id="sec-verify-prom">第一步：用 Prometheus 原始指标把 Go 账本和 Linux RSS 对上</h3>
+        <h3 id="sec-verify-prom">Prometheus 指标与 PromQL</h3>
         <p>
           接入标准 <code>prometheus/client_golang</code> 后，Go 运行时与进程采集器会直接暴露一组原始指标，先把排障最常用的几个指标和口径列出来：
         </p>
@@ -1011,10 +1012,10 @@
               <td>在 <code>HeapIdle</code> 中已通过 <code>MADV_DONTNEED</code> 归还物理页（或新映射尚未使用）的部分</td>
             </tr>
             <tr>
-              <td><code>go_memstats_stack_inuse_bytes</code> / <code>go_memstats_gc_sys_bytes</code> / <code>go_memstats_mspan_sys_bytes</code> / <code>go_memstats_other_sys_bytes</code></td>
+              <td><code>go_memstats_stack_sys_bytes</code> / <code>go_memstats_gc_sys_bytes</code> / <code>go_memstats_mspan_sys_bytes</code> / <code>go_memstats_mcache_sys_bytes</code> / <code>go_memstats_buck_hash_sys_bytes</code> / <code>go_memstats_other_sys_bytes</code></td>
               <td>Gauge</td>
               <td>非堆结构 <code>Sys</code></td>
-              <td>协程栈、GC 元数据、分配器元数据等非堆占用；汇总值等价于 <code>go_memstats_sys_bytes - go_memstats_heap_sys_bytes</code></td>
+              <td>协程栈、GC 元数据、分配器元数据等非堆占用；六项之和等价于 <code>go_memstats_sys_bytes - go_memstats_heap_sys_bytes</code></td>
             </tr>
             <tr>
               <td><code>go_memstats_alloc_bytes_total</code></td>
@@ -1038,7 +1039,7 @@
         </p>
         <div class="cmd-block">
           <div class="cmd-head">
-            <span>Go 内存排障核心 PromQL（按从外到内四步拆解）</span>
+            <span>Go 内存排障 PromQL</span>
             <button class="copy-btn" type="button" data-copy="# 1. 判断在 Go 堆内还是内核/堆外：对比 Linux RSS 与 Go 估算物理内存&#10;process_resident_memory_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_sys_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_released_bytes{instance=&quot;$instance&quot;}&#10;&#10;# 异常差额（长期显著大于 0 时，重点排查 THP 或 cgo/mmap 堆外占用）&#10;process_resident_memory_bytes{instance=&quot;$instance&quot;}&#10;  - (&#10;      go_memstats_sys_bytes{instance=&quot;$instance&quot;}&#10;      - go_memstats_heap_released_bytes{instance=&quot;$instance&quot;}&#10;    )&#10;&#10;# 2. 拆解 Go 堆内组成（堆对象 / span 内部空余 / 空闲未归还 / 非堆 Sys）&#10;go_memstats_heap_alloc_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_heap_inuse_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_alloc_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_heap_idle_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_released_bytes{instance=&quot;$instance&quot;}&#10;&#10;go_memstats_sys_bytes{instance=&quot;$instance&quot;}&#10;  - go_memstats_heap_sys_bytes{instance=&quot;$instance&quot;}&#10;&#10;# 3. 观察堆分配速率（bytes/s）&#10;rate(go_memstats_alloc_bytes_total{instance=&quot;$instance&quot;}[5m])&#10;&#10;# 4. 观察 GC 频率（次/s）与单位时间 GC 停顿占比（s/s）&#10;rate(go_gc_duration_seconds_count{instance=&quot;$instance&quot;}[5m])&#10;rate(go_gc_duration_seconds_sum{instance=&quot;$instance&quot;}[5m])">复制</button>
           </div>
           <pre><code># 1. 判断在 Go 堆内还是内核/堆外：对比 Linux RSS 与 Go 估算物理内存
@@ -1074,10 +1075,10 @@ rate(go_gc_duration_seconds_count{instance="$instance"}[5m])
 rate(go_gc_duration_seconds_sum{instance="$instance"}[5m])</code></pre>
         </div>
         <p>
-          看图时的判断顺序也很直接：如果第 1 组的异常差额很小，说明内存确实在 Go 堆内，顺着第 2 组看是活跃对象（<code>heap_alloc</code>）、碎片上界（<code>heap_inuse - heap_alloc</code>）还是空闲未归还（<code>heap_idle - heap_released</code>），再抓 heap pprof 定位分配点；如果异常差额持续拉大，且服务没有启用 cgo 或大块 mmap，就可以直接进入下一步查内核 THP。
+          排查判断顺序：如果第 1 组的异常差额很小，说明内存确实在 Go 堆内，顺着第 2 组看是活跃对象（<code>heap_alloc</code>）、碎片上界（<code>heap_inuse - heap_alloc</code>）还是空闲未归还（<code>heap_idle - heap_released</code>），再抓 heap pprof 定位分配点；如果异常差额持续拉大，且服务没有启用 cgo 或大块 mmap，就可以直接进入下一步查内核 THP。
         </p>
 
-        <h3 id="sec-verify-thp">第二步：看宿主机 THP 开关与内核计数</h3>
+        <h3 id="sec-verify-thp">宿主机 THP 参数与内核计数</h3>
         <div class="cmd-block">
           <div class="cmd-head">
             <span>检查 THP 策略、khugepaged 参数与拆表计数</span>
@@ -1093,14 +1094,14 @@ grep -E 'thp_(collapse_alloc|split_pmd|split_page|deferred_split_page)' /proc/vm
           如果看到 <code>enabled</code> 为 <code>[always]</code>、<code>max_ptes_none</code> 为 <code>511</code>，且 <code>thp_collapse_alloc</code> 与 <code>thp_split_pmd</code> 都在持续增长，就已经高度符合并发拉锯的特征。
         </p>
 
-        <h3 id="sec-verify-kpf">第三步：用 <code>/proc/&lt;pid&gt;/pagemap</code> + <code>/proc/kpageflags</code> 实锤“隐身”的物理大页</h3>
+        <h3 id="sec-verify-kpf"><code>/proc/kpageflags</code> 物理页抽样</h3>
         <p>
           如前所述，只要 PMD 被拆成了 PTE，<code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code> 就会掉成 0。要确认进程当前 <code>RSS</code> 底层到底有多少物理页帧属于 2 MiB 复合页，可以直接按进程的虚拟地址区间读 <code>/proc/&lt;pid&gt;/pagemap</code> 拿到物理页帧号（PFN），再去查 <code>/proc/kpageflags</code> 的第 22 位（<code>KPF_THP = 1 &lt;&lt; 22</code>，需 <code>root</code> 权限）。
         </p>
         <div class="cmd-block">
           <div class="cmd-head">
-            <span>抽样统计进程最大匿名映射中实际带 KPF_THP 标志的常驻页占比（需 root）</span>
-            <button class="copy-btn" type="button" data-copy="python3 - &lt;&lt;'PY' &lt;PID&gt;&#10;import os, struct, sys&#10;&#10;pid = sys.argv[1]&#10;KPF_THP = 1 &lt;&lt; 22&#10;PAGE_SIZE = os.sysconf('SC_PAGE_SIZE')&#10;&#10;# 找出最大的匿名 rw-p VMA（兼容无名映射与 [anon:...] 命名映射）&#10;vmas = []&#10;with open(f'/proc/{pid}/maps') as f:&#10;    for line in f:&#10;        parts = line.split()&#10;        if parts[1] == 'rw-p' and (len(parts) == 5 or parts[5].startswith('[anon')):&#10;            s, e = (int(x, 16) for x in parts[0].split('-'))&#10;            vmas.append((e - s, s, e))&#10;if not vmas:&#10;    raise SystemExit('no anonymous rw-p VMA found')&#10;vmas.sort(reverse=True)&#10;size, start, end = vmas[0]&#10;&#10;# 每隔 512 页（2 MiB）抽样 1 页，快速估算 KPF_THP 占比&#10;step = 512&#10;present = thp = 0&#10;with open(f'/proc/{pid}/pagemap', 'rb') as pm, open('/proc/kpageflags', 'rb') as kf:&#10;    for vpn in range(start // PAGE_SIZE, end // PAGE_SIZE, step):&#10;        pm.seek(vpn * 8)&#10;        entry = struct.unpack('Q', pm.read(8))[0]&#10;        if (entry &gt;&gt; 63) &amp; 1:  # page present in RAM&#10;            present += 1&#10;            pfn = entry &amp; ((1 &lt;&lt; 55) - 1)&#10;            kf.seek(pfn * 8)&#10;            flags = struct.unpack('Q', kf.read(8))[0]&#10;            if flags &amp; KPF_THP:&#10;                thp += 1&#10;&#10;print(f'VMA: {hex(start)}-{hex(end)} ({size/1024**3:.2f} GiB)')&#10;print(f'sampled_present={present}, kpf_thp={thp} ({(thp/present*100 if present else 0):.2f}%)')&#10;PY">复制</button>
+            <span>最大匿名 VMA 的 KPF_THP 占比抽样（需 root）</span>
+            <button class="copy-btn" type="button" data-copy="python3 - &lt;&lt;'PY' &lt;PID&gt;&#10;import os, struct, sys&#10;&#10;pid = sys.argv[1]&#10;KPF_THP = 1 &lt;&lt; 22&#10;PAGE_SIZE = os.sysconf('SC_PAGE_SIZE')&#10;&#10;# 找出最大的匿名 rw-p VMA（兼容无名映射与 [anon:...] 命名映射）&#10;vmas = []&#10;with open(f'/proc/{pid}/maps') as f:&#10;    for line in f:&#10;        parts = line.split()&#10;        if parts[1] == 'rw-p' and (len(parts) == 5 or parts[5].startswith('[anon')):&#10;            s, e = (int(x, 16) for x in parts[0].split('-'))&#10;            vmas.append((e - s, s, e))&#10;if not vmas:&#10;    raise SystemExit('no anonymous rw-p VMA found')&#10;vmas.sort(reverse=True)&#10;size, start, end = vmas[0]&#10;&#10;# 每隔 512 页（2 MiB）抽样 1 页，快速估算 KPF_THP 占比&#10;step = 512&#10;present = thp = 0&#10;with open(f'/proc/{pid}/pagemap', 'rb') as pm, open('/proc/kpageflags', 'rb') as kf:&#10;    for vpn in range(start // PAGE_SIZE, end // PAGE_SIZE, step):&#10;        pm.seek(vpn * 8)&#10;        raw = pm.read(8)&#10;        if len(raw) &lt; 8:&#10;            break&#10;        entry = struct.unpack('Q', raw)[0]&#10;        if (entry &gt;&gt; 63) &amp; 1:  # page present in RAM&#10;            present += 1&#10;            pfn = entry &amp; ((1 &lt;&lt; 55) - 1)&#10;            kf.seek(pfn * 8)&#10;            kraw = kf.read(8)&#10;            if len(kraw) &lt; 8:&#10;                break&#10;            flags = struct.unpack('Q', kraw)[0]&#10;            if flags &amp; KPF_THP:&#10;                thp += 1&#10;&#10;print(f'VMA: {hex(start)}-{hex(end)} ({size/1024**3:.2f} GiB)')&#10;print(f'sampled_present={present}, kpf_thp={thp} ({(thp/present*100 if present else 0):.2f}%)')&#10;PY">复制</button>
           </div>
           <pre><code>python3 - &lt;&lt;'PY' &lt;PID&gt;
 import os, struct, sys
@@ -1128,12 +1129,18 @@ present = thp = 0
 with open(f'/proc/{pid}/pagemap', 'rb') as pm, open('/proc/kpageflags', 'rb') as kf:
     for vpn in range(start // PAGE_SIZE, end // PAGE_SIZE, step):
         pm.seek(vpn * 8)
-        entry = struct.unpack('Q', pm.read(8))[0]
+        raw = pm.read(8)
+        if len(raw) &lt; 8:
+            break
+        entry = struct.unpack('Q', raw)[0]
         if (entry &gt;&gt; 63) &amp; 1:  # page present in RAM
             present += 1
             pfn = entry &amp; ((1 &lt;&lt; 55) - 1)
             kf.seek(pfn * 8)
-            flags = struct.unpack('Q', kf.read(8))[0]
+            kraw = kf.read(8)
+            if len(kraw) &lt; 8:
+                break
+            flags = struct.unpack('Q', kraw)[0]
             if flags &amp; KPF_THP:
                 thp += 1
 
@@ -1145,7 +1152,7 @@ PY</code></pre>
           典型场景下，哪怕 <code>smaps</code> 里的 <code>AnonHugePages</code> 只占主映射常驻内存的不到 10%，上面这段抽样脚本测出来的 <code>KPF_THP</code> 占比往往会超过 90%。到这里，<code>smaps</code> 里看不到的那十几 GiB 物理内存就对上账了。
         </p>
 
-        <h3 id="sec-verify-close">第四步：关闭或调整 THP 后的生效边界</h3>
+        <h3 id="sec-verify-close">关闭 THP 的生效边界</h3>
         <p>
           对这类 Go 长驻服务，常见处置方式是把宿主机的 THP 设为 <code>madvise</code> 或 <code>never</code>（或调低 <code>khugepaged/max_ptes_none</code>，减少稀疏合并）。这里有一个容易忽略的生效边界：
         </p>
@@ -1153,9 +1160,9 @@ PY</code></pre>
           <strong>在线关闭 THP 不会立刻让老进程的 RSS 掉下来。</strong>把 <code>/sys/kernel/mm/transparent_hugepage/enabled</code> 改成 <code>never</code> 后，内核只是停止新的大页分配与 <code>khugepaged</code> 合并（<code>thp_collapse_alloc</code> 增量归零）；进程里已经存在的 2 MiB 物理复合页仍会继续常驻，需要重启对应 Go 进程清空存量映射，再在下一次流量高峰后复测 <code>RSS</code> 回落是否正常。
         </div>
 
-        <h3>排查时顺手避开的三个误判</h3>
+        <h3 id="sec-verify-pitfalls">常见误判</h3>
         <ul>
-          <li><strong>把文本 pprof 采样和当成全量存活堆</strong>：直接把 <code>go tool pprof -top</code> 列表前几行加起来，容易漏掉长尾分配点，估算出的存活堆会比 <code>HeapAlloc</code> 小很多，误以为“堆里几乎没东西”。核对总量应以 <code>runtime.MemStats</code> 和完整二进制 heap profile 为准；</li>
+          <li><strong>把文本 pprof 采样和当成全量存活堆</strong>：直接把 <code>go tool pprof -top</code> 列表前几行加起来，容易漏掉长尾分配点，估算出的存活堆会比 <code>HeapAlloc</code> 小很多，误判存活堆很小。核对总量应以 <code>runtime.MemStats</code> 和完整二进制 heap profile 为准；</li>
           <li><strong>没看 <code>HeapReleased</code> 就判断“Go 空闲堆没还”</strong>：只看 <code>HeapIdle</code> 很大（例如 26 GiB）容易得出“Go 留着内存不还”的结论，但实际上 <code>HeapIdle</code> 包含 <code>HeapReleased</code>，真正没归还操作系统的只是 <code>HeapIdle - HeapReleased</code>；</li>
           <li><strong>把高分配速率直接等同于内存不释放</strong>：Go 的短生命周期对象哪怕每秒分配 1–2 GiB，只要能被快速 GC 清扫并复用，<code>RSS</code> 依然可以稳定在很低水平。高分配速率抬高的是 GC CPU 开销，不是 <code>RSS</code> 长期不降的直接原因。</li>
         </ul>
@@ -1166,9 +1173,6 @@ PY</code></pre>
     <section id="sec-summary">
       <div class="measure">
         <h2><span class="sec-idx">06</span><span>小结与参考资料</span></h2>
-        <p>
-          把整条链路压成四句话记下来：
-        </p>
         <ol>
           <li>Go 的 <code>runtime.MemStats</code> 记的是虚拟地址账本，正常估算物理占用看 <code>Sys - HeapReleased</code>；一旦 <code>RSS</code> 长期远大于这个值，优先查堆外与内核页管理。</li>
           <li>在 Linux <code>THP = always</code> 且 <code>max_ptes_none = 511</code> 下，<code>khugepaged</code> 会把 Go <code>MADV_DONTNEED</code> 释放后留下的稀疏 2 MiB 区间重新合并并填满物理零页，以约 <code>1.6 MiB/s</code> 的默认扫描速率把 <code>RSS</code> 匀速推高。</li>
@@ -1263,7 +1267,7 @@ PY</code></pre>
       badge: 'Linux · /proc/kpageflags KPF_THP',
       bg: 'var(--red-soft)', color: 'var(--red)',
       title: '物理页帧级标志位（bit 22），直接识别底层是否属于 2 MiB 物理复合页',
-      desc: '即使页表层已经从 PMD 拆成了 4 KiB PTE，只要底层 2 MiB 物理复合页尚未真正拆分，其余仍映射的 PTE 指向的物理页帧依然带有 <code>KPF_THP</code> 标志。通过 <code>/proc/pid/pagemap</code> + <code>/proc/kpageflags</code> 可以把“隐身”的物理大页全部找出来。'
+      desc: '即使页表层已经从 PMD 拆成了 4 KiB PTE，只要底层 2 MiB 物理复合页尚未真正拆分，其余仍映射的 PTE 指向的物理页帧依然带有 <code>KPF_THP</code> 标志。通过 <code>/proc/pid/pagemap</code> + <code>/proc/kpageflags</code> 可以统计出拆表后仍属于 2 MiB 物理复合页的常驻页。'
     },
     deferred_split: {
       badge: 'Linux · deferred_split',
@@ -1310,9 +1314,9 @@ PY</code></pre>
     {
       badge: '状态 A · 峰值后稀疏空闲',
       bg: 'var(--green-soft)', color: 'var(--green)',
-      title: 'Go 调用 MADV_DONTNEED 后，2 MiB 区间只剩少量活跃 4 KiB 页',
+      title: '峰值后稀疏 4 KiB 映射',
       desc: '业务高峰过去后，Go 保留了这段 2 MiB 虚拟地址空间，但对其中的空闲 span 调用了 <code>MADV_DONTNEED</code>。此时仅有少量 4 KiB PTE 映射到物理内存（蓝色实格），其余绝大部分虚拟页都是未映射空洞（虚线空格），<code>RSS</code> 与 Go 账本基本一致。',
-      ptLabel: '6 条活跃映射（4 KiB PTE）· 其余 58 格未映射',
+      ptLabel: '6 格活跃映射（48 条 4 KiB PTE）· 其余 58 格未映射',
       ptType: '4 KiB PTE',
       ptColor: 'var(--green)',
       cellState: (i) => ACTIVE_IDX.has(i) ? 'active' : 'hole',
@@ -1327,7 +1331,7 @@ PY</code></pre>
     {
       badge: '状态 B · khugepaged 合并填零',
       bg: 'var(--amber-soft)', color: 'var(--amber)',
-      title: '空洞数 ≤ max_ptes_none (511)，khugepaged 把整块 2 MiB 合并并填满零页',
+      title: 'khugepaged 合并与填零',
       desc: '在 <code>THP = always</code> 下，<code>khugepaged</code> 扫描到这片 2 MiB 区间至少有 1 个活跃页，于是申请 1 个完整 2 MiB 物理复合页，把活跃数据拷贝过去，并把其余 58 个原本已释放的空洞<strong>全部填上物理零页</strong>（琥珀色格），页表升级为 1 条 2 MiB PMD。<code>RSS</code> 直接从 192 KiB 涨到 2,048 KiB，而 Go 的 <code>HeapReleased</code> 账本不会同步变化。',
       ptLabel: '1 条 2 MiB PMD（PSE=1）覆盖全部 64 格',
       ptType: '2 MiB PMD',
@@ -1344,7 +1348,7 @@ PY</code></pre>
     {
       badge: '状态 C · MADV_DONTNEED 拆页表',
       bg: 'var(--red-soft)', color: 'var(--red)',
-      title: 'Go 释放一小块空闲 span，触发 split_huge_pmd，AnonHugePages 归零',
+      title: '局部 MADV_DONTNEED 与 PMD 拆表',
       desc: '当其中一个局部 span（红色虚线格）变空并被 Go 调用 <code>MADV_DONTNEED</code> 时，内核把 1 条 PMD 拆回 512 条 4 KiB PTE（<code>thp_split_pmd + 1</code>），只解除这一小块的映射。<strong>这一刻 <code>smaps AnonHugePages</code> 直接归 0</strong>；但其余 63 格（包括 58 格被填进去的零页）仍挂在 PTE 上，继续留在 <code>RSS</code> 与 <code>KPF_THP</code> 里。被解除的那一格进入 <code>deferred_split</code>，从 <code>RSS</code> 扣减但仍占 cgroup。',
       ptLabel: 'PMD 已拆为 4 KiB PTE（63 格仍映射，1 格已解除）',
       ptType: 'Split PTE',
@@ -1361,8 +1365,8 @@ PY</code></pre>
     {
       badge: '状态 D · 并发拉锯稳态',
       bg: 'var(--red-soft)', color: 'var(--red)',
-      title: '合与拆反复交替：smaps 看着几乎没大页，物理内存却被拆表 THP 占满',
-      desc: '在持续运行的进程里，Go 的清扫归还与 <code>khugepaged</code> 的周期扫描并发进行：部分块刚合并完又被拆表，更多块长期停在“拆表后 PTE 映射 + 大量零页常驻 + 少量 <code>deferred_split</code>”的状态。宏观上看，就是 <code>AnonHugePages</code> 数值很小、<code>RSS</code> 远高于 <code>Sys - HeapReleased</code>、<code>cgroup</code> 甚至高于 <code>RSS</code>，而 <code>KPF_THP</code> 抽样接近 90%+。',
+      title: '并发合并与拆表稳态',
+      desc: '在持续运行的进程里，Go 的清扫归还与 <code>khugepaged</code> 的周期扫描并发进行：部分块刚合并完又被拆表，更多块长期停在“拆表后 PTE 映射 + 大量零页常驻 + 少量 <code>deferred_split</code>”的状态。宏观上看，就是 <code>AnonHugePages</code> 数值很小、<code>RSS</code> 远高于 <code>Sys - HeapReleased</code>、<code>cgroup</code> 甚至高于 <code>RSS</code>，而 <code>KPF_THP</code> 抽样通常超过 90%。',
       ptLabel: '长期停留在 Split PTE + deferred_split 混合态',
       ptType: 'Split PTE',
       ptColor: 'var(--red)',
